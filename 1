@@ -1,0 +1,679 @@
+SPOTLY 2.0 — DOCUMENTO MASTER DI ARCHITETTURA E SPECIFICA TECNICA
+Stato del documento: Specifica tecnica ufficiale di progettazione (solo documentazione — nessuna modifica eseguita su codice, repository, database o infrastruttura esistente).
+Ambito: Nuova piattaforma SaaS multi-settore composta da Spotly Business, Spotly Customer, Motore Centrale, Console Agenzie White Label e Superadmin, basata su nuovo progetto Supabase e nuova architettura React + TypeScript + Tailwind CSS su GitHub + Vercel.
+DECISIONI TECNICHE CHIAVE (ANALISI ALTERNATIVE E RACCOMANDAZIONI)
+Prima dei documenti A–K, si formalizzano le 6 decisioni architetturali fondamentali con alternative, pro, contro e raccomandazione.
+1. Architettura Frontend & Backend Serverless: Vite SPA + Supabase Edge Functions vs Next.js (App Router) su Vercel
+Alternativa A — Vite + React + TypeScript + Tailwind CSS + Supabase Edge Functions:
+Vantaggi: Bundle leggerissimo, zero vendor lock-in su runtime server proprietario, compatibilità immediata con PWA offline/bancone, costi Vercel ridotti al minimo (asset statici + CDN).
+Svantaggi: Edge Functions Deno separate dal repo React (o gestite in /supabase/functions), SSR non nativo per SEO di eventuali pagine marketing.
+Alternativa B — Next.js App Router (React + TS + Tailwind) su Vercel + Supabase:
+Vantaggi: Route Handler API integrati, SSR/OG dinamici per landing e pagine pubbliche dei locali, un unico linguaggio TypeScript full-stack.
+Svantaggi: Consumo di Serverless Function Invocations e Edge Requests su Vercel su ogni chiamata SSR, cold start sulle API gratuite, maggiore complessità per widget iframe veloci e PWA offline.
+Raccomandazione: Architettura ibrida con Frontend SPA (Vite + React + TS + Tailwind) servita su Vercel + API/Backend su Supabase Edge Functions (Deno/TS) + PostgreSQL RPC, affiancata opzionalmente da una mini landing statica separata per SEO. Massimizza la velocità al bancone (<1s), evita costi serverless su Vercel durante il polling/uso quotidiano e mantiene tutta la logica sensibile (Superadmin, AI, pagamenti, emissione token staff/customer) isolata lato server.
+2. Isolamento Multi-Tenant: Database Condiviso con organization_id + RLS vs Database Separati per Tenant/Agenzia
+Alternativa A — Database PostgreSQL unico con partizionamento logico (venue_id / agency_id) + Row Level Security (RLS):
+Vantaggi: Costo iniziale €0 su Supabase Free, migrazioni schema uniche e atomiche, console Superadmin e White-Label immediate, scalabilità fino a migliaia di locali sullo stesso cluster.
+Svantaggi: Richiede disciplina ferrea sulle policy RLS e test automatici anti-leak cross-tenant.
+Alternativa B — Un progetto Supabase per agenzia/cliente:
+Vantaggi: Isolamento fisico totale.
+Svantaggi: Impossibile restare nei limiti gratuiti (Supabase Free limita a 2 progetti attivi), manutenzione ingestibile.
+Raccomandazione: Alternativa A (Single Database con agency_id + venue_id obbligatori su ogni entità tenant e RLS rigorosa deny-by-default).
+3. Autenticazione Customer (QR / Widget): Login Obbligatorio vs Zero-Friction Token + Account Opzionale
+Alternativa A — Login obbligatorio (email/OTP) per ogni cliente al bar/ristorante:
+Vantaggi: auth.uid() sempre presente su ogni query cliente.
+Svantaggi: Distrugge la conversione al bancone e sui widget preventivi/prenotazioni; i clienti non vogliono creare un account per raccogliere un timbro o chiamare il cameriere.
+Alternativa B — Accesso Zero-Friction con Token di Tessera Firmato (HMAC/UUID opaco) + Edge Function / RPC sicure + Sessione Opzionale:
+Vantaggi: Mantiene l'UX istantanea senza app e senza telefono di Spotly 1.0 (codice personale univoco 5 caratteri + QR + salvataggio locale), ma elimina l'accesso diretto non autenticato alle tabelle SQL sostituendolo con RPC/Edge Functions validate e limitate per venue_id e card_token.
+Svantaggi: Richiede endpoints server dedicati (Edge Functions / PostgreSQL SECURITY DEFINER RPC) con rate limiting invece di SELECT/UPDATE diretti dalla anon key.
+Raccomandazione: Alternativa B. Preserva l'esperienza immediata lato cliente senza esporre i dati degli altri clienti o permettere auto-assegnazione fraudolenta di timbri/vincite dal browser.
+4. Staff / Cassa & Sblocco Owner: Link Statico Client-Side vs Sessione Staff Scoped Server-Side
+Critica a Spotly 1.0: Nell'attuale index.html, shop_password_hash e il token staff derivato vengono scaricati/verificati lato client e la sola conoscenza dell'UUID del negozio permette query REST dirette.
+Alternativa A — Account Supabase dedicati per ogni membro Staff + Ruoli in venue_members:
+Vantaggi: Sicurezza enterprise completa, revoca istantanea del singolo cassiere, audit log reale per operatore.
+Svantaggi: Richiede che ogni cameriere/cassiere abbia email/login proprio (o PIN gestito via Edge Function).
+Alternativa B — Supporto doppio: Utenti Staff autenticati (venue_members) + Dispositivi Cassa/Sala associati con Token Opaco Firmato a Scadenza/Revocabile (OTP/QR Device Pairing):
+Vantaggi: Un tablet al bancone o un cameriere stagionale può attivare la modalità Cassa/Sala con un pairing code generato dall'Owner (scambiato lato server per un token JWT scoped role=staff revocabile con 1 clic) senza esporre mai hash o impostazioni Owner.
+Svantaggi: Leggero effort aggiuntivo per l'endpoint di pairing.
+Raccomandazione: Alternativa B. Unisce sicurezza zero-trust e rapidità operativa al bancone.
+5. Radar Live Tavoli & Aggiornamenti Real-Time: Supabase Realtime vs Adaptive Polling
+Alternativa A — Supabase Realtime (Postgres Changes / Broadcast):
+Vantaggi: Latenza <300ms su chiamata cameriere/richiesta conto/lista d'attesa, riduzione drastica di richieste HTTP inutili.
+Svantaggi: Su piano Free c'è un limite di 200 connessioni WebSocket simultanee e 2M messaggi/mese.
+Alternativa B — Polling adattivo solo con tab visibile (come in 1.0):
+Vantaggi: Zero connessioni persistenti.
+Svantaggi: Latenza 3.5–4.5s e traffico REST costante anche a sala ferma.
+Raccomandazione: Strategia mista: Supabase Realtime per la dashboard attiva (Radar Live e stato chiamata cliente) con fallback automatico a polling intelligente (ogni 5–8s, sospeso a tab nascosta) se si avvicinano le soglie del piano gratuito.
+6. Moduli AI & Notifiche: Obbligatori a Pagamento vs Astrazione a Provider Opzionali ("Graceful Degradation")
+Raccomandazione: Progettare interfacce interne (NotificationProvider, AiProvider) con zero dipendenze bloccanti a pagamento:
+Notifiche: Web Push nativo (VAPID gratuito), audio locale in browser, e ntfy opzionale/self-hostable; webhook/email opzionali solo se configurati dal titolare/agenzia.
+AI: Edge Function ai-copilot disaccoppiata dal core operativo; se non è configurata alcuna API key LLM o il piano non include AI, la UI degrada in modo pulito su template deterministici locali (risposte rapide preimpostate e analisi statistiche locali dai dati SQL) senza errori né costi fissi.
+DOCUMENTO A — ARCHITETTURA GENERALE E DIAGRAMMA DEI COMPONENTI
+Spotly 2.0 supera l'architettura monolitica single-file (index.html con dati parziali in localStorage e fallback su colonne mancanti) adottando un'architettura Multi-Tenant Modulare a 4 Livelli:
+Presentation Layer (React + TypeScript + Tailwind CSS):
+Spotly Customer Shell (/v/:slugOrId, /v/:slugOrId/t/:tableNum, /embed/:slugOrId): UI pubblica mobile-first, micro-widget iframe, QR bancone, QR tavolo, tessera fedeltà e flussi interattivi.
+Spotly Business Shell (/app/*, /staff/*): Dashboard modulare guidata dai profili settoriali (es. Bar/Banco, Ristorante/Sala, Studio/Officina, Azienda/Agenzia) + vista semplificata Staff/Cassa.
+Agency White-Label Portal (/agency/* + dominio/slug partner): Personalizzazione brand (logo, palette, custom_domain, listino/link pagamento propri) e gestione sub-tenant.
+Superadmin Console (/superadmin/*): Governance globale protetta lato server (audit, tenant, agenzie, feature flags, piani, configurazione piattaforma).
+Core Domain & Module Engine (@spotly/core — condiviso client/edge):
+Module Resolver: Calcola l'insieme effettivo dei moduli attivi dall'intersezione Piano Abbonamento ∩ Configurazione Agenzia ∩ Profilo Settore ∩ Override Manuali.
+Sector Presets Engine: Applica configurazioni iniziali e nasconde/mostra viste e widget coerenti con l'attività senza perdere la possibilità di personalizzazione manuale avanzata.
+Anti-Fraud & Validation Engine: Generazione codici alfanumerici 5 caratteri anti-collisione (esclusi 0/O/1/I), validazione P.IVA italiana (algoritmo di controllo), calcolo geodistanza Haversine (anti-scherzo 80m tavoli), calcolatore stima preventivi, generatore slot agenda, validazione probabilità ruota (somma = 100%, min slice >= 10%).
+Backend & Edge Security Layer (Supabase Auth + Edge Functions + PostgreSQL RPC):
+Nessun accesso client diretto a segreti, hash o tabelle sensibili multi-tenant senza JWT valido.
+Endpoint dedicati per azioni pubbliche anonime (public-loyalty-checkin, public-table-call, public-wheel-spin, public-lead-submit) con validazione server-side, geofence/rate-limit e prevenzione tampering.
+Edge Functions dedicate per ai-copilot, billing-webhooks, staff-pairing, superadmin-ops, export-backup.
+Data & Optional Integrations Layer:
+Supabase PostgreSQL con schema normalizzato, indici compositi per venue_id e RLS stretta su tutte le tabelle.
+Supabase Storage (opzionale, bucket pubblici/privati con MIME/size limit per loghi partner/locali e asset locandine, invece di soli URL esterni).
+Provider Esterni Opzionali: Notifiche (Web Push VAPID, ntfy), LLM (Gemini / OpenAI-compatible dietro Edge Function), Pagamenti (Stripe / SumUp link / Webhook).
+Text
++-----------------------------------------------------------------------------------+
+|                                CLIENT / BROWSER (PWA)                             |
+|  +----------------------+  +----------------------+  +-------------------------+  |
+|  |   Spotly Customer    |  |   Spotly Business    |  |  Agency WL & Superadmin |  |
+|  | QR / Tavoli / Iframe |  | Owner / Manager/Staff|  |   Console Multi-Tenant  |  |
+|  +----------+-----------+  +----------+-----------+  +------------+------------+  |
+|             |                         |                           |               |
+|             +-------------------------+---------------------------+               |
+|                                       |                                           |
+|                        +--------------v---------------+                           |
+|                        |  MOTORE CENTRALE (@core)     |                           |
+|                        |  - Module & Preset Resolver  |                           |
+|                        |  - Validatori & Calcolatori  |                           |
+|                        |  - State Sync & Cache Offline|                           |
+|                        +--------------+---------------+                           |
++---------------------------------------|-------------------------------------------+
+                                        | HTTPS / JWT / WebSocket
++---------------------------------------v-------------------------------------------+
+|                         BACKEND LAYER (SUPABASE PLATFORM)                         |
+|  +-----------------------+  +-----------------------+  +-----------------------+  |
+|  |     Supabase Auth     |  |    Edge Functions     |  |  Supabase Realtime    |  |
+|  |  JWT + Custom Claims  |  | - Public Actions API  |  |  Radar Live Tavoli &  |  |
+|  |  + MFA (Superadmin)   |  | - Staff Device Pairing|  |  Lista d'Attesa       |  |
+|  +-----------+-----------+  | - AI Copilot Proxy    |  +-----------+-----------+  |
+|              |              | - Billing & Export    |              |              |
+|              |              +-----------+-----------+              |              |
+|              +--------------------------+--------------------------+              |
+|                                         |                                         |
+|                        +----------------v-----------------+                       |
+|                        |    POSTGRESQL + RLS POLICIES     |                       |
+|                        |  - Isolation by agency_id/venue  |                       |
+|                        |  - SECURITY DEFINER RPCs         |                       |
+|                        |  - Audit Log & Normalized Schema |                       |
+|                        +----------------+-----------------+                       |
++-----------------------------------------|-----------------------------------------+
+                                          | (Integrazioni Opzionali / Async)
+                 +------------------------+------------------------+
+                 v                        v                        v
+        +-----------------+     +------------------+     +-------------------+
+        |  Notifiche Free |     |   AI Copilot     |     | Pagamenti / Email |
+        | WebPush / ntfy  |     | (BYO Key / Mock) |     | SumUp/Stripe/SMTP |
+        +-----------------+     +------------------+     +-------------------+
+DOCUMENTO B — INVENTARIO COMPLETO DELLE FUNZIONALITÀ (BUSINESS VS CUSTOMER)
+Tutte le funzionalità della piattaforma attuale sono integralmente preservate. Nessuna funzione viene eliminata; quelle prima disperse in localStorage vengono portate su database persistente e governate dal sistema modulare.
+Area / Modulo	Funzionalità Spotly Business (Owner / Staff / Agency)	Funzionalità Spotly Customer (QR / Tavolo / Iframe)	Note di Miglioramento 2.0
+1. Fedeltà, Punti & Timbri	Ricerca rapida cliente per codice 5 char o scansione QR (BarcodeDetector / fotocamera); assegnazione +1 Timbro, correzione -1 Timbro (solo Owner/Manager), riscatto premio al raggiungimento soglia, configurazione soglia e testo premio, storico movimenti punti.	Registrazione zero-telefono (solo Nome/Soprannome + data nascita opzionale); generazione automatica Codice Personale 5 caratteri anti-collisione (A482K, esclusi 0/O/1/I) + QR SPOTLY-CARD; recupero tessera via codice; accesso persistente locale; visualizzazione timbri visuale e pulsante discreto cambio tessera.	Validazione +1/-1 e generazione codice spostate su RPC atomica server-side per impedire race condition e falsificazioni.
+2. Recensioni Neutrali & Scudo 5 Stelle	Configurazione URL Google Maps/recensioni e toggle visibilità; statistiche invii; risposta assistita AI alle recensioni ricevute.	Selezione stelle interattiva 1–5: con 4–5 stelle redirect verso scheda recensioni pubblica; con 1–3 stelle apertura feedback privato neutrale (testo inviato su WhatsApp al numero del locale o salvato in inbox privata interna in 2.0 senza esporre critiche pubbliche).	In 2.0 si aggiunge l'archiviazione opzionale dei feedback privati 1–3 stelle in DB (review_feedbacks) oltre all'invio WhatsApp verso il titolare.
+3. Gift Card Digitali	Emissione buono regalo con codice GIFT-XXXX, importo in €, beneficiario e telefono opzionale; riscatto singolo (anti-doppio uso) per codice o lista; condivisione diretta su WhatsApp al beneficiario.	Visualizzazione stato Gift Card / condivisione link se applicabile o riscatto al banco tramite codice GIFT-XXXX.	Unificazione schema colonne (amount_cents / currency) al posto del vecchio fallback valore/importo.
+4. Club Compleanni	Lista clienti con compleanno registrato (evidenziati compleanni odierni / prossimi 7 giorni); pulsante "Auguri + Omaggio" con messaggio WhatsApp precompilato.	Campo opzionale giorno/mese (GG/MM) nella creazione o aggiornamento tessera fedeltà senza richiedere anno completo (minimizzazione GDPR).	Indice dedicato su (venue_id, birth_month, birth_day) per query istantanee.
+5. Referral ("Porta un Amico" & B2B)	1) Customer Referral: convalida bonus in cassa (+1 timbro a invitante e invitato sul primo timbro). 2) Referral B2B tra Locali: link ?ref_shop= che estende il trial del collega (es. da 15 a 30 giorni).	Pulsante "Invita un Amico (+1 Bonus)" sulla tessera attiva con testo + codice personale condivisibile su WhatsApp.	Tracciamento esplicito in tabella referrals per prevenire auto-inviti o abusi multipli.
+6. Ruota della Fortuna	Configurazione 2–8 spicchi (etichetta + probabilità % con vincolo matematico somma = 100% e ogni spicchio >= 10%), preview canvas live, nota normativa D.P.R. 430/2001.	Spin animato interattivo (1 giocata autorizzata per cliente/device secondo regola del locale) con codice premio vinto riscattabile al banco.	Estrazione casuale eseguita lato server (Edge Function) così l'esito non è manipolabile dal DevTools.
+7. Offerte Lampo	Editor testo Offerta Lampo a tempo (opzionalmente con data/ora inizio-fine in 2.0) e toggle ON/OFF immediato.	Banner promozionale evidenziato in cima alla pagina QR pubblica del locale.	Supporto opzionale a scadenza automatica (starts_at / ends_at).
+8. Sondaggi Lampo 1-Domanda	Editor domanda + 3 opzioni risposta; grafico/conteggio percentuale voti raccolti in tempo reale.	Scheda voto rapido a 1 tocco direttamente nella pagina pubblica QR del locale.	Vincolo anti-voto multiplo ripetuto via survey_votes + fingerprint/session token.
+9. Configuratore Preventivi	Editor visivo preventivo a 3 step (titolo, sottotitolo, prezzo base, domande e opzioni con sovrapprezzo); elenco lead ricevuti con stima min/max, riepilogo, cambio stato (nuovo / ricontattato / chiuso), follow-up WhatsApp.	Wizard interattivo 3 step con calcolo fascia di prezzo istantanea (min–max €), invio richiesta preventivo al locale (+ riepilogo WhatsApp al numero del locale e conferma ricevuta).	Tabella dedicata quote_requests fin dal giorno 1 (eliminando il fallback nella tabella appuntamenti).
+10. Prenotazioni & Agenda Smart	Configurazione servizi offerti e griglia slot orari; vista agenda prenotazioni per giorno; cambio stato (confermato, completato, annullato); richiesta recensione 5⭐ post-servizio su WhatsApp al numero cliente; export .ics.	Selezione servizio, giorno e slot libero in tempo reale (slot già occupati disabilitati automaticamente), conferma appuntamento e download .ics / promemoria WhatsApp verso il locale.	Gestione capienza/concorrenza atomica su slot via vincolo DB / RPC per evitare doppie prenotazioni simultanee.
+11. Tavoli QR/NFC, Chiamata Cameriere & Conto	Gestione numero telefono sala/cameriere; configurazione soglia GPS locale (lat/lng + toggle blocco 80m); generazione e download QR/URL NFC singolo tavolo (?tavolo=N); Radar Live con chiamate in attesa, timer trascorso live, presa in carico con nome cameriere, chiusura chiamata.	Pagina dedicata al tavolo (?tavolo=N, bloccata sul numero scansionato o con selettore se mancante): tasto "Chiama Cameriere", tasto "Chiedi il Conto", barra stato chiamata in tempo reale ("Il cameriere sta arrivando"), fallback WhatsApp verso sala e controllo presenza GPS <= 80m se attivo.	Sostituzione blocco cliente in localStorage con rate-limit server + controllo geodistanza verificato lato server su tabella table_calls.
+12. Lista d'Attesa	Visualizzazione coda in attesa (nome, persone, telefono, orario), tasto chiamata su WhatsApp quando il tavolo è pronto, tasto "Segna Entrato".	Modulo pubblico "Mettiti in Lista d'Attesa" (consenso GDPR) con ticket digitale e posizione/stato di attesa visibile sullo schermo.	Aggiornamento live della posizione in coda via Realtime.
+13. Menu / Listino Digitale QR	Configurazione URL esterno menu/listino (menu_url) + in 2.0 possibilità di upload PDF/immagine o link diretto senza dipendenze esterne.	Pulsante "Guarda Menu / Listino" nell'intestazione della pagina pubblica e della pagina tavolo.	Validazione strict URL (https://) e bucket Storage opzionale.
+14. Ordini WhatsApp & Asporto (0% Commissioni)	Configurazione testo precompilato asporto e numero WhatsApp del locale; toggle modulo ON/OFF.	Pulsante verde prominente per inviare ordine/richiesta da asporto direttamente sul WhatsApp del locale a 0% commissioni.	Preserva 100% funzionamento a costo zero.
+15. QR Code, Locandine Stampabili & Widget Iframe	Generatore Locandina Bancone A4/A5 stampabile con preset testuali, titolo personalizzabile, logo e QR alta definizione; generatore QR singoli tavoli; generatore snippet <iframe> 1-riga filtrabile (all, preventivi, agenda, fedelta).	Rendering ottimizzato in modalità standalone (?venue=) o embeddable (?widget=preventivi/agenda/fedelta con frame-ancestors configurabile).	Generazione QR 100% locale in TypeScript (qrcode SVG/Canvas) eliminando chiamate a servizi terzi esterni per i QR.
+16. Team & Modalità Staff	Link/pairing rapido per Cassa e Sala (staff) che abilita solo convalida timbri e gestione tavoli/coda nascondendo impostazioni, password, -1 timbro, storico finanziario/backup.	N/A (interfaccia interna Business).	Sessione staff revocabile con token scoped lato server e registrazione di performed_by su ogni movimento.
+17. Notifiche (Push, ntfy, Audio, Email)	Suono campanello browser su nuove chiamate tavolo, notifiche Web Push native, integrazione ntfy per topic del locale e topic admin, test notifica 1 clic, notifiche email opzionali (se configurate).	Feedback visivo immediato stato chiamata/prenotazione.	Pattern Provider opzionale: Web Push VAPID + ntfy gratuiti; nessun servizio SMS/email a pagamento obbligatorio.
+18. Copilota AI & Assistente	Chat conversazionale multi-turno con memoria conversazione, contesto reale del locale (nome, categoria, premio, soglia, numero clienti), prompt rapidi marketing/recensioni/promo, risposta strutturata con azioni rapide in dashboard.	N/A (lato Business).	Proxy Edge Function (ai-copilot) con rate limit per tenant, key LLM opzionale lato server e fallback deterministico gratuito.
+19. Card Social (IG/TikTok/FB)	Generatore/preview card promozionale quadrata pronta per social con QR e promo attiva + export immagine Canvas.	N/A (lato Business).	Rendering canvas HTML5 locale ad alta risoluzione senza dipendenze esterne.
+20. Onboarding, Preset Settoriali & Tour	Wizard rapido creazione attività, scelta tema colore, 4+ profili settoriali (Bar/Banco, Ristorante, Officina/Studio, Azienda/Agenzia) che accendono/spengono automaticamente moduli e UI, tour guidato interattivo prima visita.	Vista pubblica adattata automaticamente ai moduli attivi del settore.	Configurazione salvata interamente su DB (venues.active_modules, venues.sector_mode) e non più solo in localStorage.
+21. Superadmin, Agenzie White Label & Abbonamenti	Superadmin: gestione globale locali (ricerca, cambio piano live, estensione scadenza, sospensione, verifica telefono, eliminazione), gestione agenzie White Label (crea/modifica/sospendi/attiva/reset password/elimina), lead partner/siti, impostazioni globali, link pagamento per i 3 piani (14,90€, 29,90€, 79,00€), banner avvisi globale.
+Agency WL: console SuperAdmin dedicata ai soli propri sub-tenant, branding (logo, nome, colore primario), link pagamento e banner propri.
+Abbonamenti: trial 15gg (30gg con referral), stati (trial, attivo, scaduto, sospeso), blocco automatico o sola lettura a scadenza, checkout SumUp/Stripe.	Branding White-Label coerente anche nei footer pubblici (Powered by <Agenzia> invece di Spotly nei tenant partner).	Eliminato hash SuperAdmin hardcoded nel bundle client; verifica SuperAdmin e Agency Admin tramite Auth + RBAC server-side (user_roles / custom claims + MFA).
+22. GDPR, Backup & PWA	Export JSON completo di tutti i dati del locale (portabilità GDPR); Privacy, Cookie Policy & DPA bilingue (IT/EN); banner cookie tecnici; PWA installabile con icona e service worker.	Informativa GDPR contestuale nei form pubblici (lista attesa, prenotazioni, tessera) + banner cookie minimi tecnici.	Export JSON generato via Edge Function autenticata con rate limit e audit log.
+DOCUMENTO C — SCHEMA ER DEL DATABASE (POSTGRESQL / SUPABASE)
+Tutti i nomi usano convenzioni coerenti snake_case in inglese tecnico (con mappatura chiara per la futura migrazione dalle tabelle italiane 1.0). Ogni tabella multi-tenant include venue_id (e dove rilevante agency_id) con NOT NULL e indici dedicati.
+Diagramma ER Logico
+Text
+platform_settings (singleton)
+
+agencies (1) <----+---- (0..N) venues
+                  |              |
+                  |              +--- (1..N) venue_members (Owner / Manager / Staff)
+                  |              +--- (0..N) staff_devices (Pairing Cassa/Sala)
+                  |              +--- (0..N) loyalty_customers <--- (0..N) loyalty_movements
+                  |              +--- (0..N) referrals
+                  |              +--- (0..N) review_feedbacks
+                  |              +--- (0..N) gift_cards
+                  |              +--- (0..N) wheel_spins
+                  |              +--- (0..N) survey_votes
+                  |              +--- (0..N) quote_requests
+                  |              +--- (0..N) appointments
+                  |              +--- (0..N) table_calls
+                  |              +--- (0..N) waitlist_entries
+                  |              +--- (0..N) partner_leads
+                  |
+                  +---- (0..N) subscription_events
+                  +---- (0..N) audit_logs
+Specifica Dettagliata Tabelle, Colonne, Tipi, Chiavi, Indici e Vincoli
+platform_settings (configurazione globale piattaforma, singola riga)
+id smallint PK DEFAULT 1 CHECK (id = 1)
+min_app_version text NOT NULL DEFAULT '2.0.0'
+payment_link_essential text (piano 14,90 €)
+payment_link_complete_ai text (piano 29,90 €)
+payment_link_agency text (piano 79,00 €)
+fallback_payment_url text
+global_banner_active boolean NOT NULL DEFAULT false
+global_banner_text text
+updated_at timestamptz NOT NULL DEFAULT now()
+user_roles (ruoli globali piattaforma; nessun segreto o hash in chiaro)
+user_id uuid PK REFERENCES auth.users(id) ON DELETE CASCADE
+role text NOT NULL CHECK (role IN ('superadmin'))
+created_at timestamptz NOT NULL DEFAULT now()
+agencies (agenzie White-Label)
+id uuid PK DEFAULT gen_random_uuid()
+slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9-]{2,50}$')
+name text NOT NULL
+owner_user_id uuid REFERENCES auth.users(id) ON DELETE SET NULL
+logo_url text
+primary_color text NOT NULL DEFAULT '#2563EB' CHECK (primary_color ~ '^#[0-9A-Fa-f]{6}$')
+is_active boolean NOT NULL DEFAULT true
+payment_link_essential text
+payment_link_complete_ai text
+payment_link_agency text
+fallback_payment_url text
+banner_active boolean NOT NULL DEFAULT false
+banner_text text
+support_contact text (contatto pubblico agenzia opzionale)
+created_at timestamptz NOT NULL DEFAULT now()
+updated_at timestamptz NOT NULL DEFAULT now()
+Indici: idx_agencies_owner (owner_user_id), idx_agencies_active (is_active).
+venues (entità centrale locale/azienda; tenant operativo)
+id uuid PK DEFAULT gen_random_uuid()
+slug text UNIQUE CHECK (slug ~ '^[a-z0-9-]{2,80}$')
+agency_id uuid REFERENCES agencies(id) ON DELETE SET NULL
+owner_user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE RESTRICT
+name text NOT NULL
+city text
+category text NOT NULL (es. bar, ristorante, salone, officina, azienda, ecc.)
+sector_mode text NOT NULL DEFAULT 'bar' CHECK (sector_mode IN ('bar', 'ristorante', 'officina_studio', 'azienda_sito'))
+theme_color text NOT NULL DEFAULT 'blu'
+language_default text NOT NULL DEFAULT 'it' CHECK (language_default IN ('it', 'en'))
+whatsapp_business text
+owner_phone text
+floor_staff_phone text
+contact_email text
+vat_number text (P.IVA 11 cifre opzionale in trial)
+vat_pending boolean NOT NULL DEFAULT true
+opening_hours text
+is_open_now boolean NOT NULL DEFAULT true
+status_note text
+menu_url text
+google_review_url text
+plan_code text NOT NULL DEFAULT 'complete_ai' CHECK (plan_code IN ('essential', 'complete_ai', 'agency_wl'))
+subscription_status text NOT NULL DEFAULT 'trial' CHECK (subscription_status IN ('trial', 'active', 'past_due', 'suspended', 'expired'))
+trial_ends_at timestamptz
+subscription_ends_at timestamptz
+ai_enabled boolean NOT NULL DEFAULT true
+referred_by_venue_id uuid REFERENCES venues(id) ON DELETE SET NULL
+ntfy_topic text (opzionale, salvato sul tenant e mai esposto al pubblico)
+gps_lock_enabled boolean NOT NULL DEFAULT false
+gps_lat numeric(9,6)
+gps_lng numeric(9,6)
+gps_radius_meters integer NOT NULL DEFAULT 80 CHECK (gps_radius_meters BETWEEN 20 AND 500)
+loyalty_goal integer NOT NULL DEFAULT 10 CHECK (loyalty_goal BETWEEN 2 AND 30)
+loyalty_reward_text text NOT NULL DEFAULT ''
+show_reward_public boolean NOT NULL DEFAULT true
+flash_offer_text text
+flash_offer_ends_at timestamptz
+takeout_prompt_text text
+active_modules jsonb NOT NULL DEFAULT '{}'::jsonb (mappa booleana tutti i moduli)
+quote_config jsonb NOT NULL DEFAULT '{}'::jsonb
+agenda_config jsonb NOT NULL DEFAULT '{}'::jsonb
+wheel_config jsonb NOT NULL DEFAULT '[]'::jsonb
+survey_config jsonb NOT NULL DEFAULT '{}'::jsonb
+pwa_installed boolean NOT NULL DEFAULT false
+phone_verified boolean NOT NULL DEFAULT false
+phone_verify_code text
+legacy_1x_id text (chiave tracciamento per migrazione futura da 1.0)
+created_at timestamptz NOT NULL DEFAULT now()
+updated_at timestamptz NOT NULL DEFAULT now()
+Indici: idx_venues_owner (owner_user_id), idx_venues_agency (agency_id), idx_venues_status (subscription_status, subscription_ends_at).
+venue_members (accesso multi-utente Business: Owner, Manager, Staff)
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid NOT NULL REFERENCES venues(id) ON DELETE CASCADE
+user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE
+role text NOT NULL CHECK (role IN ('owner', 'manager', 'staff'))
+display_name text
+is_active boolean NOT NULL DEFAULT true
+created_at timestamptz NOT NULL DEFAULT now()
+Vincoli & Indici: UNIQUE (venue_id, user_id), idx_venue_members_user (user_id).
+staff_devices (pairing sicuro tablet cassa / camerieri senza login email obbligatorio)
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid NOT NULL REFERENCES venues(id) ON DELETE CASCADE
+label text NOT NULL (es. "Cassa Bancone", "Cameriere Sala 1")
+token_hash text NOT NULL UNIQUE (SHA-256 lato server di token opaco ad alta entropia)
+scopes text[] NOT NULL DEFAULT ARRAY['loyalty:stamp','tables:manage','waitlist:manage']
+expires_at timestamptz
+revoked_at timestamptz
+last_used_at timestamptz
+created_at timestamptz NOT NULL DEFAULT now()
+Indici: idx_staff_devices_venue (venue_id) WHERE revoked_at IS NULL.
+loyalty_customers (tessere fedeltà clienti)
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid NOT NULL REFERENCES venues(id) ON DELETE CASCADE
+personal_code text NOT NULL CHECK (personal_code ~ '^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}$')
+card_secret_token text NOT NULL UNIQUE (token opaco per autenticazione tessera pubblica)
+display_name text NOT NULL
+phone text (opzionale/nullabile, mai obbligatorio)
+birth_day_month text CHECK (birth_day_month IS NULL OR birth_day_month ~ '^(0[1-9]|[12][0-9]|3[01])/(0[1-9]|1[0-2])$')
+stamps_count integer NOT NULL DEFAULT 0 CHECK (stamps_count >= 0)
+rewards_redeemed integer NOT NULL DEFAULT 0 CHECK (rewards_redeemed >= 0)
+referred_by_customer_id uuid REFERENCES loyalty_customers(id) ON DELETE SET NULL
+created_at timestamptz NOT NULL DEFAULT now()
+updated_at timestamptz NOT NULL DEFAULT now()
+Vincoli & Indici: UNIQUE (venue_id, personal_code), idx_customers_venue_created (venue_id, created_at DESC), idx_customers_birthday (venue_id, birth_day_month) WHERE birth_day_month IS NOT NULL.
+loyalty_movements (registro immutabile timbri, correzioni, riscatti, bonus)
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid NOT NULL REFERENCES venues(id) ON DELETE CASCADE
+customer_id uuid NOT NULL REFERENCES loyalty_customers(id) ON DELETE CASCADE
+delta integer NOT NULL (es. +1, -1, -10)
+movement_type text NOT NULL CHECK (movement_type IN ('stamp', 'correction', 'redeem', 'referral_bonus'))
+operator_label text NOT NULL
+operator_user_id uuid REFERENCES auth.users(id) ON DELETE SET NULL
+created_at timestamptz NOT NULL DEFAULT now()
+Indici: idx_movements_venue_created (venue_id, created_at DESC), idx_movements_customer (customer_id, created_at DESC).
+referrals (tracciamento bonus referral cliente->cliente e locale->locale)
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid NOT NULL REFERENCES venues(id) ON DELETE CASCADE
+inviter_customer_id uuid NOT NULL REFERENCES loyalty_customers(id) ON DELETE CASCADE
+invited_customer_id uuid NOT NULL REFERENCES loyalty_customers(id) ON DELETE CASCADE
+status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'rewarded', 'rejected'))
+rewarded_at timestamptz
+created_at timestamptz NOT NULL DEFAULT now()
+Vincoli: UNIQUE (venue_id, invited_customer_id), CHECK (inviter_customer_id <> invited_customer_id).
+review_feedbacks (scudo recensioni & feedback privati 1-3 stelle)
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid NOT NULL REFERENCES venues(id) ON DELETE CASCADE
+stars smallint NOT NULL CHECK (stars BETWEEN 1 AND 5)
+routed_to text NOT NULL CHECK (routed_to IN ('google_public', 'private_shield'))
+customer_name text
+customer_contact text
+feedback_text text
+status text NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'handled', 'archived'))
+created_at timestamptz NOT NULL DEFAULT now()
+Indici: idx_reviews_venue_created (venue_id, created_at DESC).
+gift_cards
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid NOT NULL REFERENCES venues(id) ON DELETE CASCADE
+code text NOT NULL (es. GIFT-8F2K)
+recipient_name text NOT NULL
+recipient_phone text
+amount_cents integer NOT NULL CHECK (amount_cents > 0)
+currency char(3) NOT NULL DEFAULT 'EUR'
+is_redeemed boolean NOT NULL DEFAULT false
+redeemed_at timestamptz
+redeemed_by_user_id uuid REFERENCES auth.users(id) ON DELETE SET NULL
+created_at timestamptz NOT NULL DEFAULT now()
+Vincoli & Indici: UNIQUE (venue_id, code), idx_giftcards_venue (venue_id, created_at DESC).
+wheel_spins (anti-abuso giocate Ruota della Fortuna)
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid NOT NULL REFERENCES venues(id) ON DELETE CASCADE
+customer_id uuid REFERENCES loyalty_customers(id) ON DELETE SET NULL
+device_fingerprint_hash text
+prize_label text NOT NULL
+claim_code text NOT NULL
+is_claimed boolean NOT NULL DEFAULT false
+created_at timestamptz NOT NULL DEFAULT now()
+Indici: idx_wheel_venue_created (venue_id, created_at DESC).
+survey_votes (voti sondaggio 1-domanda)
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid NOT NULL REFERENCES venues(id) ON DELETE CASCADE
+option_index smallint NOT NULL CHECK (option_index BETWEEN 0 AND 2)
+voter_hash text (hash giornaliero/sessione anti-spam)
+created_at timestamptz NOT NULL DEFAULT now()
+Indici: idx_survey_venue (venue_id, option_index).
+quote_requests (preventivi istantanei — tabella dedicata)
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid NOT NULL REFERENCES venues(id) ON DELETE CASCADE
+customer_name text NOT NULL
+customer_phone text NOT NULL
+selections_json jsonb NOT NULL DEFAULT '[]'::jsonb
+summary_text text NOT NULL
+estimate_min_cents integer NOT NULL CHECK (estimate_min_cents >= 0)
+estimate_max_cents integer NOT NULL CHECK (estimate_max_cents >= estimate_min_cents)
+notes text
+status text NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'contacted', 'won', 'archived'))
+created_at timestamptz NOT NULL DEFAULT now()
+Indici: idx_quotes_venue_created (venue_id, created_at DESC).
+appointments (prenotazioni & agenda smart)
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid NOT NULL REFERENCES venues(id) ON DELETE CASCADE
+service_name text NOT NULL
+slot_start_at timestamptz NOT NULL
+slot_date date NOT NULL
+slot_time text NOT NULL
+customer_name text NOT NULL
+customer_phone text NOT NULL
+notes text
+status text NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed', 'completed', 'cancelled'))
+created_at timestamptz NOT NULL DEFAULT now()
+Indici & Anti-double-booking: idx_appt_venue_date (venue_id, slot_date, slot_time), indice parziale opzionale configurabile per slot esclusivo: UNIQUE (venue_id, slot_date, slot_time) WHERE status <> 'cancelled' (oppure gestito tramite max_bookings_per_slot in RPC atomica per ristoranti multi-tavolo).
+table_calls (chiamate cameriere & richiesta conto)
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid NOT NULL REFERENCES venues(id) ON DELETE CASCADE
+table_number text NOT NULL
+call_type text NOT NULL CHECK (call_type IN ('waiter', 'bill'))
+status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'completed', 'cancelled'))
+handled_by_name text
+accepted_at timestamptz
+completed_at timestamptz
+client_lat numeric(9,6)
+client_lng numeric(9,6)
+created_at timestamptz NOT NULL DEFAULT now()
+Indici: idx_table_calls_live (venue_id, status, created_at ASC).
+waitlist_entries (lista d'attesa digitale)
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid NOT NULL REFERENCES venues(id) ON DELETE CASCADE
+guest_name text NOT NULL
+party_size smallint NOT NULL CHECK (party_size BETWEEN 1 AND 30)
+guest_phone text NOT NULL
+status text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'notified', 'seated', 'cancelled'))
+notified_at timestamptz
+seated_at timestamptz
+created_at timestamptz NOT NULL DEFAULT now()
+Indici: idx_waitlist_venue_status (venue_id, status, created_at ASC).
+partner_leads (richieste agenzie white-label, siti web e contatti)
+id uuid PK DEFAULT gen_random_uuid()
+agency_id uuid REFERENCES agencies(id) ON DELETE SET NULL
+venue_id uuid REFERENCES venues(id) ON DELETE SET NULL
+lead_type text NOT NULL CHECK (lead_type IN ('agency_partner', 'website_request', 'support', 'account_verify'))
+contact_name text NOT NULL
+company_name text
+city text
+clients_count_label text
+contact_info text NOT NULL
+notes text
+status text NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'archived'))
+created_at timestamptz NOT NULL DEFAULT now()
+Indici: idx_partner_leads_status (status, created_at DESC).
+subscription_events (storico rinnovi/cambi piano/estensioni)
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid REFERENCES venues(id) ON DELETE CASCADE
+agency_id uuid REFERENCES agencies(id) ON DELETE SET NULL
+event_type text NOT NULL (trial_started, plan_changed, renewed, extended_by_admin, suspended)
+plan_code text
+provider text (manual, sumup, stripe)
+external_ref text
+actor_user_id uuid REFERENCES auth.users(id) ON DELETE SET NULL
+metadata jsonb NOT NULL DEFAULT '{}'::jsonb
+created_at timestamptz NOT NULL DEFAULT now()
+push_subscriptions (Web Push VAPID gratuito per dispositivo)
+id uuid PK DEFAULT gen_random_uuid()
+venue_id uuid NOT NULL REFERENCES venues(id) ON DELETE CASCADE
+user_id uuid REFERENCES auth.users(id) ON DELETE CASCADE
+endpoint text NOT NULL UNIQUE
+p256dh text NOT NULL
+auth_secret text NOT NULL
+created_at timestamptz NOT NULL DEFAULT now()
+audit_logs (tracciabilità azioni critiche Superadmin, Agency Admin e Owner)
+id uuid PK DEFAULT gen_random_uuid()
+actor_user_id uuid REFERENCES auth.users(id) ON DELETE SET NULL
+actor_role text NOT NULL
+agency_id uuid REFERENCES agencies(id) ON DELETE SET NULL
+venue_id uuid REFERENCES venues(id) ON DELETE SET NULL
+action text NOT NULL
+target_type text NOT NULL
+target_id text
+diff_summary jsonb NOT NULL DEFAULT '{}'::jsonb
+created_at timestamptz NOT NULL DEFAULT now()
+Indici: idx_audit_venue_created (venue_id, created_at DESC), idx_audit_created (created_at DESC).
+DOCUMENTO D — MATRICE DEI RUOLI E DEI PERMESSI
+Capacità / Risorsa	Superadmin	Agency Admin (White-Label)	Business Owner	Business Manager	Staff (Cassa & Sala)	Customer (Tessera / Ospite)	Public Anon
+Config globale piattaforma & banner globale	RW	—	—	—	—	—	Read (solo banner/min_ver)
+Gestione tutte le Agenzie White-Label	RW	Read/Update solo propria	—	—	—	—	Read pubblica branding slug
+Gestione Negozi & Piani (tutti vs propria agenzia)	RW (tutti)	RW (solo propri agency_id)	Update proprio (dati/moduli)	Update limitato	—	—	Read campi pubblici safe
+Cambio Piano / Estensione scadenza / Sospensione	RW (tutti)	RW (solo propri)	Checkout self-service	—	—	—	—
+Gestione Team (venue_members) & Device Staff	R	R (propri)	RW	R	—	—	—
+Convalida +1 Timbro & Riscatto Premio	R	—	RW	RW	RW	—	—
+Correzione -1 Timbro & Storico Movimenti completo	R	—	RW	R	—	Read solo propria tessera	—
+Sala Tavoli Radar Live & Lista d'Attesa	R	—	RW	RW	RW	Create chiamata / Join attesa (scoped)	—
+Preventivi, Appuntamenti, Gift Card, Ruota, Sondaggi	R	—	RW	RW	Gift Card riscatto	Create lead / booking / voto / spin	Create lead / booking / voto
+Copilota AI	—	—	Use	Use	—	—	—
+Export JSON GDPR completo	R	—	R/Export	—	—	Portabilità propria tessera	—
+Richieste Partner & Lead Siti Web	RW	Read propri	Create	—	—	—	Create
+DOCUMENTO E — PROGETTAZIONE RLS PER TUTTE LE TABELLE
+Principi Fondamentali
+ALTER TABLE ... ENABLE ROW LEVEL SECURITY; attivo su tutte le 21 tabelle senza eccezioni.
+Negazione per default: senza policy esplicita, nessuna operazione è permessa.
+Funzioni Helper PostgreSQL (SECURITY DEFINER, SET search_path = public, STABLE):
+is_superadmin() -> verifica esistenza in user_roles per auth.uid() e claim MFA aal2 (opzionale ma fortemente raccomandata per operazioni distruttive).
+is_agency_admin(target_agency_id uuid) -> verifica EXISTS (SELECT 1 FROM agencies WHERE id = target_agency_id AND owner_user_id = auth.uid() AND is_active = true).
+has_venue_role(target_venue_id uuid, allowed_roles text[]) -> verifica EXISTS (SELECT 1 FROM venue_members WHERE venue_id = target_venue_id AND user_id = auth.uid() AND is_active = true AND role = ANY(allowed_roles)).
+Accesso Pubblico / Customer Zero-Friction Sicuro: Le letture pubbliche (dati vetrina del locale) passano tramite una View sicura o RPC get_public_venue_bundle(venue_slug_or_id) che espone solo campi pubblici non sensibili (mai owner_phone, ntfy_topic, vat_number, owner_user_id, liste clienti). Le scritture pubbliche (clienti, preventivi, appuntamenti, chiamate_tavolo, lista_attesa, ruota, sondaggi) passano esclusivamente via Edge Functions / RPC validate (service_role controllato o SECURITY DEFINER con controlli anti-abuso), non tramite INSERT/UPDATE aperti con USING (true) dalla anon key.
+Matrice RLS Tabella per Tabella
+Tabella	SELECT	INSERT	UPDATE	DELETE
+platform_settings	Tutti (solo campi pubblici/banner via view o select safe)	Negato (solo seed/superadmin)	is_superadmin()	Negato
+user_roles	user_id = auth.uid() oppure is_superadmin()	Negato via client (solo SQL/service_role bootstrap)	Negato via client	Negato via client
+agencies	is_superadmin() OR owner_user_id = auth.uid() (dati pubblici branding via RPC/View)	is_superadmin()	is_superadmin() OR owner_user_id = auth.uid() (con trigger che impedisce all'Agency Admin di auto-riattivarsi se sospesa o cambiare owner_user_id)	is_superadmin()
+venues	is_superadmin() OR is_agency_admin(agency_id) OR has_venue_role(id, ARRAY['owner','manager','staff'])	Utente autenticato (owner_user_id = auth.uid()) OR is_agency_admin(agency_id) OR is_superadmin()	is_superadmin() OR is_agency_admin(agency_id) OR has_venue_role(id, ARRAY['owner']) (trigger impedisce all'Owner di modificare plan_code, subscription_status, subscription_ends_at, agency_id)	is_superadmin() OR (has_venue_role(id, ARRAY['owner']) per cancellazione GDPR account)
+venue_members	is_superadmin() OR has_venue_role(venue_id, ARRAY['owner','manager']) OR user_id = auth.uid()	is_superadmin() OR has_venue_role(venue_id, ARRAY['owner'])	is_superadmin() OR has_venue_role(venue_id, ARRAY['owner'])	is_superadmin() OR has_venue_role(venue_id, ARRAY['owner'])
+staff_devices	has_venue_role(venue_id, ARRAY['owner']) OR is_superadmin()	has_venue_role(venue_id, ARRAY['owner'])	has_venue_role(venue_id, ARRAY['owner'])	has_venue_role(venue_id, ARRAY['owner'])
+loyalty_customers	has_venue_role(venue_id, ARRAY['owner','manager','staff']) OR is_superadmin() (Cliente pubblico legge SOLO la propria riga via Edge/RPC con card_secret_token)	has_venue_role(venue_id, ARRAY['owner','manager','staff']) (Pubblico via Edge Function anti-collisione)	has_venue_role(venue_id, ARRAY['owner','manager']) (Staff incrementa solo tramite RPC atomica award_stamp)	has_venue_role(venue_id, ARRAY['owner'])
+loyalty_movements	has_venue_role(venue_id, ARRAY['owner','manager']) OR is_superadmin()	Solo via RPC/Edge o has_venue_role(venue_id, ARRAY['owner','manager','staff']) con delta > 0 per staff	Negato (registro append-only immutabile)	Negato (cascade solo su delete locale/cliente)
+referrals	has_venue_role(venue_id, ARRAY['owner','manager']) OR is_superadmin()	Solo RPC server-side	Solo RPC server-side	Negato
+review_feedbacks	has_venue_role(venue_id, ARRAY['owner','manager'])	Edge Function pubblica	has_venue_role(venue_id, ARRAY['owner','manager'])	has_venue_role(venue_id, ARRAY['owner'])
+gift_cards	has_venue_role(venue_id, ARRAY['owner','manager','staff'])	has_venue_role(venue_id, ARRAY['owner','manager'])	has_venue_role(venue_id, ARRAY['owner','manager','staff']) (trigger impedisce riapertura se is_redeemed = true)	has_venue_role(venue_id, ARRAY['owner'])
+wheel_spins	has_venue_role(venue_id, ARRAY['owner','manager'])	Solo Edge Function server-side	has_venue_role(venue_id, ARRAY['owner','manager','staff']) (solo is_claimed = true)	Negato
+survey_votes	has_venue_role(venue_id, ARRAY['owner','manager']) (aggregati pubblici via RPC count)	Solo Edge Function pubblica	Negato	Negato
+quote_requests	has_venue_role(venue_id, ARRAY['owner','manager'])	Edge Function pubblica	has_venue_role(venue_id, ARRAY['owner','manager'])	has_venue_role(venue_id, ARRAY['owner'])
+appointments	has_venue_role(venue_id, ARRAY['owner','manager']) (slot occupati anonimi esposti solo come {date, time} via RPC pubblica senza dati PII dei clienti!)	has_venue_role(venue_id, ARRAY['owner','manager']) OR Edge Function pubblica	has_venue_role(venue_id, ARRAY['owner','manager'])	has_venue_role(venue_id, ARRAY['owner'])
+table_calls	has_venue_role(venue_id, ARRAY['owner','manager','staff']) (cliente legge solo la singola chiamata tramite call_id + token sessione)	Edge Function pubblica con check GPS 80m + rate limit	has_venue_role(venue_id, ARRAY['owner','manager','staff'])	has_venue_role(venue_id, ARRAY['owner'])
+waitlist_entries	has_venue_role(venue_id, ARRAY['owner','manager','staff'])	Edge Function pubblica	has_venue_role(venue_id, ARRAY['owner','manager','staff'])	has_venue_role(venue_id, ARRAY['owner'])
+partner_leads	is_superadmin() OR (is_agency_admin(agency_id) se associato)	Edge Function pubblica / utente autenticato	is_superadmin()	is_superadmin()
+subscription_events	is_superadmin() OR is_agency_admin(agency_id) OR has_venue_role(venue_id, ARRAY['owner'])	Solo service_role / Superadmin / Agency Admin	Negato	Negato
+push_subscriptions	has_venue_role(venue_id, ARRAY['owner','manager','staff']) AND user_id = auth.uid()	has_venue_role(venue_id, ARRAY['owner','manager','staff'])	user_id = auth.uid()	user_id = auth.uid()
+audit_logs	is_superadmin() OR is_agency_admin(agency_id) OR has_venue_role(venue_id, ARRAY['owner'])	Solo service_role / trigger DB	Negato	Negato
+Nota di sicurezza rispetto a Spotly 1.0: In Spotly 1.0, la lettura pubblica degli appuntamenti o dei clienti tramite anon key rischiava di esporre PII o permettere enumerazione; in Spotly 2.0 nessuna tabella contenente dati personali (loyalty_customers, appointments, quote_requests, waitlist_entries) è leggibile da anon. Il client pubblico riceve esclusivamente proiezioni anonimizzate (es. elenco orari occupati) o il solo record legato al proprio card_secret_token.
+DOCUMENTO F — ARCHITETTURA DI AUTENTICAZIONE, API E SERVIZI BACKEND
+1. Flussi di Autenticazione
+Owner & Manager & Agency Admin: Autenticazione standard Supabase Auth (Email + Password, recupero password, sessione gestita dal SDK @supabase/supabase-js con autoRefreshToken e persistSession, eliminando il salvataggio manuale della password in chiaro in localStorage presente nella 1.0!).
+Superadmin (Zero-Trust):
+Eliminazione totale di hash SHA-256 statici nel frontend.
+Utente autenticato tramite Supabase Auth presente nella tabella user_roles (role = 'superadmin'), con MFA TOTP (2FA) obbligatoria verificata tramite auth.jwt()->>'aal' = 'aal2' nelle Edge Functions e policy RLS di amministrazione globale.
+Staff / Cassa / Sala:
+L'Owner genera nella dashboard un Codice Pairing temporaneo (es. valido 10 min) o un link QR dispositivo.
+La Edge Function staff-pair verifica il pairing code, crea il record in staff_devices e rilascia un JWT custom scoped (firmato con segreto server) con claim { role: 'staff', venue_id, device_id, scopes }, revocabile in qualsiasi momento dall'Owner.
+Rimosso qualsiasi bypass basato su hash client-side.
+Customer (QR & Widget):
+Alla creazione della tessera (solo Nome), public-customer-card crea il record su DB, genera il codice univoco 5 caratteri e restituisce un card_secret_token opaco ad alta entropia salvato in localStorage del browser del cliente per il riconoscimento automatico alle scansioni successive.
+2. Catalogo API Backend (Supabase Edge Functions / RPC)
+GET /public-venue?slugOrId=...&widget=...
+Ritorna configurazione pubblica sanificata del locale, moduli effettivi risolti dal Motore Centrale, branding eventuale Agenzia White-Label, stato apertura, slot occupati anonimi (solo timestamp) e risultati aggregati sondaggio (solo conteggi).
+POST /public-customer-card (create / recover / get_by_token)
+Crea tessera fedeltà con generazione codice 5 caratteri atomica (retry in transazione DB), oppure recupera tessera via codice 5 char / card_secret_token.
+POST /public-lead-action (quote / appointment / waitlist / survey_vote / review_shield / wheel_spin / partner_lead)
+Valida input (Zod), applica rate-limiting per IP/venue, calcola lato server la vincita della Ruota o la stima del Preventivo, salva in PostgreSQL, e invia in background le notifiche configurate (Web Push / ntfy / email opzionale).
+POST /public-table-call
+Se gps_lock_enabled = true, verifica obbligatoriamente le coordinate lat/lng lato server (Haversine <= gps_radius_meters), applica cooldown anti-spam (es. 1 chiamata attiva per tavolo), inserisce in table_calls e triggera notifica push/Realtime.
+POST /staff-pair & POST /business-loyalty-op
+Pairing dispositivi staff, convalida +1 timbro (verifica codice cliente o QR firmato), -1 timbro (solo Owner/Manager), riscatto premio atomico in transazione (UPDATE ... WHERE stamps_count >= goal).
+POST /ai-copilot
+Verifica JWT Owner/Manager + ai_enabled = true + stato abbonamento attivo/trial. Inietta nel system prompt i KPI reali letti lato server dal DB. Inoltra la conversazione al provider LLM se configurato, altrimenti restituisce suggerimenti deterministici locali gratuiti.
+POST /billing-webhook & POST /superadmin-ops
+Aggiornamento automatico subscription_status e subscription_ends_at da provider pagamenti (Stripe/SumUp webhook) o azioni Superadmin/Agency con scrittura obbligatoria in audit_logs.
+GET /export-venue-backup
+Esporta in JSON tutte le entità del locale (GDPR Art. 20) previa verifica JWT Owner.
+DOCUMENTO G — STRUTTURA DELLE CARTELLE DEL NUOVO PROGETTO
+Text
+spotly-2.0/
+├── package.json
+├── tsconfig.json
+├── vite.config.ts
+├── tailwind.config.ts
+├── .env.example
+├── index.html
+├── public/
+│   ├── manifest.webmanifest
+│   ├── sw.js                          # Service Worker PWA + Web Push handler
+│   └── icons/
+├── src/
+│   ├── main.tsx
+│   ├── app/
+│   │   ├── App.tsx                    # Router principale & Theme/Partner Provider
+│   │   ├── routes.tsx                 # Route separate: Customer, Embed, Business, Staff, Agency, Superadmin
+│   │   └── error-boundary.tsx
+│   ├── core/                          # MOTORE CENTRALE (100% puro, unit-tested)
+│   │   ├── modules/
+│   │   │   ├── module-registry.ts     # Catalogo canonico di tutti i moduli
+│   │   │   ├── sector-presets.ts      # Configurazioni Bar, Ristorante, Officina/Studio, Azienda/Agenzia
+│   │   │   └── module-resolver.ts     # Risoluzione visibilità Business + Customer per piano/settore
+│   │   ├── domain/
+│   │   │   ├── loyalty-code.ts        # Generazione codice 5 char (no 0/O/1/I) & parser QR
+│   │   │   ├── quote-calculator.ts    # Calcolo preventivi 3-step & validazione
+│   │   │   ├── agenda-slots.ts        # Slot booking & conflitti + generatore .ics
+│   │   │   ├── wheel-math.ts          # Regole probabilità ruota (somma 100%, min 10%)
+│   │   │   ├── geo-haversine.ts       # Verifica prossimità 80m
+│   │   │   ├── vat-it.ts              # Checksum Partita IVA italiana
+│   │   │   └── roi-metrics.ts         # Calcolatore ROI
+│   │   └── i18n/
+│   │       ├── it.ts
+│   │       └── en.ts
+│   ├── services/
+│   │   ├── supabase-client.ts
+│   │   ├── api-public.ts              # Client per Edge Functions Customer
+│   │   ├── api-business.ts            # Query tipizzate Owner/Manager/Staff
+│   │   ├── api-superadmin.ts
+│   │   └── notifications.ts           # Audio chime + Web Push subscription client
+│   ├── components/
+│   │   ├── ui/                        # Design system riutilizzabile (Card, Modal, Switch, Tabs, Toast)
+│   │   ├── branding/                  # BrandLogo (Spotly vs White-Label Partner)
+│   │   ├── qr/                        # Generatore QR SVG/Canvas locale & Poster A4/A5
+│   │   └── gdpr/                      # Cookie banner minimo tecnico + Privacy/DPA Modal
+│   ├── features/
+│   │   ├── landing/                   # Landing conversione + Calcolatore ROI + Pricing + Contatto
+│   │   ├── auth/                      # Login, Signup, Reset Password, MFA Superadmin
+│   │   ├── business/
+│   │   │   ├── BusinessLayout.tsx     # Navigazione adattiva ai moduli del settore attivo
+│   │   │   ├── ModeSelectorModal.tsx  # Scelta rapida modalità settoriale
+│   │   │   ├── today/                 # Dashboard "Oggi" + Azioni Rapide + Scudo + Stato
+│   │   │   ├── loyalty/               # Cassa Verifica Codice 5-char, Scanner QR, Clienti, Compleanni, Movimenti
+│   │   │   ├── tables/                # Radar Live Chiamate Tavoli + Lista d'Attesa + Audio/Push
+│   │   │   ├── marketing/             # Preventivi, Agenda, AI Copilot, Ruota, Gift Card, Lampo, Asporto, Social, Sondaggi
+│   │   │   └── settings/              # Moduli ON/OFF, Embed 1-riga, QR Bancone/Tavoli, Staff Pairing, GPS, Piano, Backup
+│   │   ├── staff/                     # Vista isolata Cassa & Sala
+│   │   ├── customer/                  # Vista Cliente unificata (?venue=, ?table=, ?widget=)
+│   │   │   ├── CustomerShell.tsx
+│   │   │   ├── LoyaltyCardView.tsx
+│   │   │   ├── ReviewShieldView.tsx
+│   │   │   ├── QuoteWidget.tsx
+│   │   │   ├── BookingWidget.tsx
+│   │   │   ├── TableServiceView.tsx
+│   │   │   ├── WheelWidget.tsx
+│   │   │   ├── WaitlistWidget.tsx
+│   │   │   └── SurveyWidget.tsx
+│   │   ├── agency/                    # Portale Partner Agenzie & White-Label
+│   │   └── superadmin/                # Console Superadmin (Negozi, Agenzie, Lead, Config, Audit)
+│   └── tests/
+│       ├── unit/                      # Node/Vitest test su tutto @core
+│       ├── integration/               # Test RLS cross-tenant su Supabase locale/staging
+│       └── e2e/                       # Playwright flussi Business, Customer, Staff, Agency, Superadmin
+└── supabase/
+    ├── config.toml
+    ├── migrations/
+    │   ├── 0001_initial_schema.sql
+    │   ├── 0002_rls_policies.sql
+    │   └── 0003_rpc_functions.sql
+    └── functions/
+        ├── _shared/                   # Auth verifier, CORS, rate limiter, notification dispatcher
+        ├── public-venue/
+        ├── public-customer-card/
+        ├── public-lead-action/
+        ├── public-table-call/
+        ├── staff-pair/
+        ├── business-loyalty-op/
+        ├── ai-copilot/
+        ├── billing-webhook/
+        └── export-venue-backup/
+DOCUMENTO H — PIANO DI SVILUPPO ORDINATO PER FASI
+Fase	Obiettivo Principale	Deliverable Tecnici	Criterio di Uscita
+Fase 0 — Fondamenta & Repo	Setup nuovo repository e ambiente isolato	Init Vite + React + TS + Tailwind; setup ESLint, TypeScript strict, Vitest, Playwright; nessun contatto con progetto 1.0	Build e lint verdi, .env.example configurato
+Fase 1 — Motore Centrale (@core)	Estrarre e testare tutta la logica pura	Implementazione moduli, preset settoriali, validatori P.IVA/codice 5-char, quote calculator, slot agenda, wheel math, geodistanza, i18n IT/EN	100% unit test verdi su @core
+Fase 2 — Nuovo Database Supabase & RLS	Creare schema normalizzato e blindatura multi-tenant	Migrazioni SQL 0001–0003 sul nuovo progetto Supabase; funzioni helper SECURITY DEFINER, RLS su tutte le 21 tabelle	Test automatici cross-tenant dimostrano isolamento 0-leak
+Fase 3 — Edge Functions & Sicurezza Auth	Spostare logica sensibile lato server	Implementazione public-*, staff-pair, business-loyalty-op, export-venue-backup; setup MFA Superadmin; rimozione segreti dal client	Audit statico 0 segreti client; rate-limit e check GPS server-side verificati
+Fase 4 — Spotly Customer & Embed Widget	Esperienza pubblica e widget iframe	Flusso QR bancone, QR tavolo + Radar cliente, Tessera fedeltà zero-telefono, Scudo 5⭐, Preventivi, Prenotazioni, Ruota, Lista attesa, Sondaggi, Menu, Asporto, Gift Card, QR locale SVG	E2E completi su viewport mobile (390px) e desktop + embed ?widget=
+Fase 5 — Spotly Business & Modalità Staff	Dashboard titolare e vista cassa/sala	Onboarding guidato con preset settoriali, layout adattivo per settore, tutte le 5 macro-aree dashboard, pairing dispositivi Staff, audio + Web Push + ntfy opzionale, stampa A4/A5 e Social Card Canvas	Tutti i flussi CRUD e operativi verificati end-to-end
+Fase 6 — Agency White-Label, Abbonamenti & Superadmin	Monetizzazione e scalabilità B2B	Portale agenzia White-Label, checkout/webhook abbonamenti, console Superadmin con audit log, ai-copilot con fallback gratuito	Test permessi Agency A vs Agency B e Superadmin MFA
+Fase 7 — Hardening, Staging & Cutover	Verifica pre-rilascio e migrazione controllata	Load test, security checklist, dry-run script migrazione dati 1.0 -> 2.0 su staging	Sign-off su tutti i criteri di accettazione (Doc I)
+DOCUMENTO I — PIANO DI TEST E CRITERI DI ACCETTAZIONE
+1. Piramide dei Test Automatici
+Unit Test (@core — Vitest / node:test):
+module-resolver: verifica che ogni preset settoriale accenda/nasconda esattamente i moduli attesi e rispetti piano abbonamento + override manuali.
+loyalty-code: 1.000 generazioni senza 0/O/1/I, retry su collisione, parsing QR legacy e nuovi.
+quote-calculator, agenda-slots (conflitti e .ics), wheel-math (somma 100%, slice >= 10%), geo-haversine, vat-it.
+Test di Sicurezza & RLS (Integration Test su Supabase CLI locale/staging):
+Cross-Tenant Read/Write: Utente Owner di Venue A tenta SELECT/UPDATE/DELETE su Venue B -> atteso 0 righe / HTTP 403.
+Cross-Agency: Agency Admin A tenta di leggere o modificare negozi di Agency B -> atteso 0 righe.
+Privilege Escalation: Owner tenta UPDATE venues SET plan_code = 'agency_wl', subscription_status = 'active' direttamente via PostgREST -> bloccato da RLS/Trigger.
+Staff Scope: Token Staff tenta -1 timbro, lettura backup GDPR o modifica venues.whatsapp_business -> bloccato.
+Public Anon Tampering: Utente anonimo tenta SELECT * FROM loyalty_customers o POST /public-table-call fuori dal raggio di 80m -> rifiutato.
+End-to-End (Playwright — Desktop & Mobile 390px):
+Ciclo completo Fedeltà: creazione tessera cliente solo nome -> reload (auto-login persistente) -> convalida cassa +1 -> riscatto premio -> verifica log movimento.
+Ciclo Tavolo GPS + Radar Live: chiamata tavolo -> ricezione in dashboard/staff -> presa in carico -> completamento.
+Ciclo Preventivo & Prenotazione: widget iframe -> compilazione -> comparsa in dashboard Business -> stato aggiornato + conflitto slot bloccato.
+Ciclo Scudo Recensioni: 5⭐ vs 2⭐ routing distinto; Ruota, Gift Card (impossibilità doppio riscatto), Sondaggio, Lista d'attesa.
+Ciclo White-Label: accesso ?partner=agenzia applica logo/colore/firma partner su tutto il percorso pubblico e Business senza mostrare il brand Spotly dove previsto.
+2. Criteri Minimi di Accettazione per il Rilascio (Definition of Done)
+0 errori TypeScript (tsc --noEmit), 0 errori console/runtime nei test E2E.
+0 chiavi segrete, password o hash amministrativi nel bundle client costruito (dist/).
+100% delle 22 aree funzionali dell'inventario (Doc B) operative e verificate.
+0 overflow orizzontali su mobile (375px–430px) e tempo interattivo dashboard cassa < 1.5s.
+DOCUMENTO J — STIMA DEI COSTI INIZIALI E FUTURI
+La piattaforma è progettata per avviarsi a costo fisso mensile € 0,00 sfruttando esclusivamente piani gratuiti e integrazioni a costo zero, scalando i costi solo al crescere reale dei clienti paganti.
+Componente	Piano Iniziale (Gratuito)	Limiti Gratuiti Principali	Quando Nascono i Costi & Stima Futura
+Hosting Frontend (Vercel Hobby)	€ 0 / mese	100 GB banda/mese, deploy illimitati da GitHub, HTTPS automatico	Con uso commerciale/team o traffico >100 GB/mese: Vercel Pro (~$20/mese) (comunque coperto da 1–2 abbonamenti Spotly).
+Database, Auth & Edge Functions (Supabase Free)	€ 0 / mese	500 MB DB, 50.000 MAU Auth, 500.000 invocazioni Edge Functions/mese, 200 connessioni Realtime simultanee, 1 GB Storage	Attenzione limite: su Free dopo 7 giorni di inattività totale il progetto può pausare (non accade con traffico attivo) e mancano backup automatici giornalieri gestiti -> al raggiungimento dei primi ~10-15 clienti attivi o per SLA/backup automatici: Supabase Pro ($25/mese) (8 GB DB, 100k MAU, 2M Edge invocations, backup giornalieri PITR opzionali).
+Repository & CI/CD (GitHub Free)	€ 0 / mese	Repo privati/pubblici illimitati, 2.000 min/mese GitHub Actions	Oltre 2.000 min/mese CI: piani pay-as-you-go minimi o riduzione frequenza suite E2E solo su main.
+Notifiche Real-Time (Web Push VAPID + Audio + ntfy.sh)	€ 0 / mese	Web Push VAPID illimitato tramite browser/PWA; ntfy pubblico gratuito con limiti di rate base	Se in futuro cresce molto il volume push ntfy, possibilità di self-hosting su VPS economico (~€4–6/mese) o uso esclusivo di Web Push VAPID (sempre €0).
+Generazione QR Code	€ 0 / mese	Illimitata (generazione locale Canvas/SVG in browser)	Sempre € 0 (rimossa dipendenza esterna).
+Copilota AI (Opzionale)	€ 0 / mese (fallback deterministico / free tier API con rate limit stretto per tenant)	Gemini API Free Tier ha limiti RPM/RPD e restrizioni d'uso	Quando attivato su larga scala per clienti paganti Completo + AI (29,90 €/mese): costo variabile stimato €0,05 – €0,30 / locale / mese con budget cap mensile per tenant nella Edge Function.
+Email Transazionali / Form (Opzionale)	€ 0 / mese	Supabase Auth email base (~2-4 email/ora su SMTP default); provider esterni free tier (es. Resend 3.000 email/mese, Web3Forms free)	Per invii personalizzati elevati/white-label SMTP: piano SMTP dedicato (~$15–20/mese) quando il volume supera ~3.000 email/mese.
+Pagamenti / Incasso Abbonamenti	€ 0 fisso/mese	Link SumUp o Stripe Payment Links senza canone fisso	Commissioni standard per transazione (~1,5%–2,5% + €0,25 a seconda del circuito).
+Punto di pareggio (Break-even): Passando all'infrastruttura di produzione professionale (Vercel Pro + Supabase Pro ≈ € 42–45/mese), bastano 3 clienti su piano Essenziale (14,90 €) o 2 clienti su Completo + AI (29,90 €) o 1 sola Agenzia White-Label (79,00 €) per coprire integralmente i costi infrastrutturali.
+DOCUMENTO K — PIANO DI MIGRAZIONE FUTURA E PROCEDURA DI ROLLBACK
+(Procedura progettuale da eseguire SOLO in fase finale su progetto separato — nessuna operazione eseguita ora).
+1. Principi di Sicurezza della Migrazione
+Zero impatto su Spotly 1.0: Spotly 2.0 nasce su un nuovo repository e su un nuovo progetto Supabase. Il vecchio sito, il vecchio DB e i vecchi QR continuano a funzionare indisturbati durante tutto lo sviluppo.
+Preservazione ID e QR fisici già stampati: I QR già stampati sui banconi e sui tavoli dei clienti (?negozio=<vecchio_id>&tavolo=N) devono continuare a funzionare senza ristampare la carta. Il campo venues.legacy_1x_id mappa l'ID originale al nuovo venues.id, e un resolver URL nella 2.0 accetta sia ?negozio= (legacy) sia ?venue= (nuovo).
+2. Fasi della Migrazione Futura
+Esportazione & Verifica (Sola Lettura da 1.0):
+Script batch ETL isolato (migrate-1x-to-2x.ts) che legge in sola lettura dal DB 1.0: app_config, agenzie_partner, negozi, clienti, movimenti_punti, gift_cards, appuntamenti, preventivi_richieste, chiamate_tavolo, lista_attesa, sondaggi, richieste_partner.
+Normalizzazione automatica durante l'ETL:
+Separazione eventuali record PREVENTIVO: salvati dentro appuntamenti nella nuova tabella quote_requests.
+Normalizzazione gift_cards (valore/importo -> amount_cents).
+Conversione booleani mod_* nella struttura JSON active_modules + inferenza sector_mode da categoria.
+Pulizia numeri telefono placeholder (N/D, N/D-XXXXX, COD-XXXXX) impostando phone = NULL su loyalty_customers.
+Generazione card_secret_token per ogni cliente migrato.
+Gestione Credenziali Utenti (Auth):
+I titolari esistenti vengono importati/invitati sul nuovo Supabase Auth (o migrati mantenendo i user.id originali tramite Supabase Admin API in finestra controllata) così il proprietario entra con la stessa email e un reset password guidato al primo accesso (se necessario per cambio progetto Auth), mantenendo il collegamento owner_user_id.
+Dati salvati solo in localStorage in 1.0 (Sync Graduale al Primo Accesso):
+Alcune configurazioni opzionali nella 1.0 (es. spotly_modules_<id>, spotly_shop_meta_<id>, spotly_card_<id>) risiedevano sul browser locale.
+Strategia di recupero trasparente: Alla prima apertura di Spotly 2.0 sullo stesso dominio/origine (dopo il cutover), un leggero Migration Adapter client-side legge in sola lettura le vecchie chiavi spotly_card_<id> (mantenendo il cliente già loggato senza perdere i timbri!) e per gli Owner sincronizza eventuali override locali non ancora presenti sul server.
+Cutover Progressivo (Canary -> Completo):
+Step A (Staging): Test integrale dello script ETL su snapshot clonato e verifica conteggi record (COUNT(*), somma timbri, gift card non riscattate).
+Step B (Beta / Canary): Attivazione di Spotly 2.0 su un dominio preview/beta per 2–3 locali pilota.
+Step C (Cutover DNS/Vercel): Freeze scritture breve (finestra notturna ~10–15 min), esecuzione delta ETL finale, switch del dominio di produzione verso il deploy Vercel di Spotly 2.0. Il vecchio progetto Supabase 1.0 resta acceso in sola lettura come archivio di sicurezza per almeno 30 giorni.
+3. Procedura di Rollback Deterministico
+In caso di anomalie critiche post-cutover (es. errori Auth, problemi su QR esistenti o regressioni bloccanti):
+Rollback Immediato (< 2 minuti): Ripristinare il puntamento DNS / alias Vercel al deploy precedente (Spotly 1.0) e riabilitare le scritture sul progetto Supabase 1.0 (rimasto integro e mai cancellato).
+Allineamento Delta Post-Rollback (se necessario): Eventuali nuovi timbri, prenotazioni o chiamate create nella breve finestra sulla 2.0 vengono esportate dalla tabella audit_logs / timestamp created_at > cutover_time della 2.0 e riversate sulla 1.0 tramite script inverso prima di chiudere l'incidente.
+Analisi & Fix Offline: Correzione del difetto su ambiente di staging 2.0 prima di pianificare un nuovo tentativo di cutover.
+CHECKLIST FINALE DI COPERTURA FUNZIONALE (VERIFICA COMPLETA)
+Preservate al 100%: Fedeltà, punti, timbri, recensioni neutrali/scudo 5⭐, gift card, compleanni, referral (customer & B2B), ruota della fortuna, offerte lampo, sondaggi, preventivi, appuntamenti, prenotazioni, tavoli, chiamata cameriere, richiesta conto, lista d'attesa, menu, ordini WhatsApp, asporto, QR (bancone/tavoli/locandine A4-A5), widget iframe, Radar Live (con blocco GPS 80m), team/staff, notifiche (audio, Web Push, ntfy), chatbot AI, Superadmin, agenzie, White Label, abbonamenti (piani, trial, stati, link pagamento), backup JSON/GDPR e PWA.
+Vincoli rispettati: Nessun file modificato, nessun codice scritto, nessuna operazione SQL/Git/Supabase/Vercel eseguita, nessun segreto/password/hash esposto nel documento.
