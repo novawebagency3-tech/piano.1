@@ -1,7 +1,7 @@
 # SPOTLY 2.0 — SPECIFICA TECNICA COMPLETA
 ## Documento di prodotto, architettura, sicurezza, database, migrazione e criteri di accettazione
 
-**Versione:** 2.0 — revisione consolidata  
+**Versione:** 2.1 — revisione definitiva della specifica  
 **Stato:** specifica progettuale approvata per la successiva fase di implementazione  
 **Repository documentale:** \`lumiebuci-ai/piano-1-\`  
 **File:** \`correzione 1\`  
@@ -753,8 +753,6 @@ Tutte le FK indicate sono obbligatorie nel DDL. `RESTRICT` è il default per dat
 | flash_offer_claims | venue_id, redeemed_by_device_id | staff_devices | venue_id, id | RESTRICT, nullable |
 | push_subscriptions | venue_id | venues | id | RESTRICT, nullable per sottoscrizione globale |
 | push_subscriptions | profile_id | profiles | id | RESTRICT, nullable per dispositivo anonimo |
-| push_subscriptions | venue_id | venues | id | RESTRICT, nullable per sottoscrizione globale |
-| push_subscriptions | profile_id | profiles | id | RESTRICT, nullable per dispositivo anonimo |
 | referral_events | venue_id | venues | id | RESTRICT, solo referral B2C |
 | referral_events | agency_id | agencies | id | RESTRICT, solo referral B2B |
 | referral_events | agency_id, partner_lead_id | partner_leads | agency_id, id | RESTRICT, solo referral partner/agency |
@@ -1201,11 +1199,11 @@ Il Copilota è un modulo opzionale per Owner/Manager. Il contesto è caricato la
 - Chiavi API solo in secret manager.
 - Limite richieste per utente/locale e budget mensile.
 - Timeout, retry limitati e fallback senza AI.
-- Gli ultimi 10 messaggi possono essere usati come contesto conversazionale, con retention definita.
+- Gli ultimi 10 messaggi possono essere usati come contesto conversazionale, con retention definita e minimizzazione dei dati.
 - Prompt rapidi configurabili.
 - Il modello non esegue operazioni economiche o amministrative senza conferma e autorizzazione server-side.
 - Output AI trattato come suggerimento, non come fonte autoritativa.
-- Chatbot Customer è un modulo distinto e non va dichiarato incluso nel Copilota Business senza progetto separato.
+- Il prodotto Locale Completo + AI da 29,90 €/mese comprende sia il Copilota AI Business sia il chatbot Customer. Sono moduli distinti: il Copilota assiste Owner/Manager; il chatbot risponde ai clienti usando esclusivamente FAQ, orari, servizi, menu e configurazioni pubbliche autorizzate del locale. Il chatbot non può leggere clienti, movimenti, prenotazioni altrui, note interne, credenziali, configurazioni private o dati di altri tenant. Il piano Standard non include funzioni LLM, salvo eventuali prove gratuite esplicitamente configurate e con limiti.
 
 ## I2. Notifiche
 
@@ -1602,3 +1600,342 @@ Per tutte le tabelle storiche/ledger (`subscription_events`, `loyalty_transactio
 Per `push_subscriptions`, endpoint e chiavi sono cifrati a riposo con chiave server-side; revoca logica immediata, rimozione fisica solo dopo scadenza/retention e senza compromettere audit minimo. Per `flash_offer_claims`, gli stati possono cambiare solo tramite RPC autorizzata; conservare gli eventi di riscatto e annullamento nell'audit.
 
 **Fine specifica tecnica Spotly 2.0 — revisione consolidata.**
+
+---
+
+# DOCUMENTO P — DECISIONI FINALI, CONTRATTI OPERATIVI E RISOLUZIONE DELLE AMBIGUITÀ
+
+Questo documento integra e prevale sulle formulazioni precedenti quando individua una contraddizione. Non autorizza modifiche a produzione: è la specifica normativa per la successiva implementazione. Dove mancano evidenze tecniche o decisioni commerciali non verificabili, il punto resta esplicitamente un prerequisito e non viene riempito con valori inventati.
+
+## P1. Gerarchia normativa
+
+In caso di divergenza si applica questo ordine:
+1. vincoli di sicurezza, privacy e isolamento tenant;
+2. decisioni vincolanti del presente Documento P;
+3. catalogo canonico C3.33 per PK, UNIQUE, FK, CHECK e indici;
+4. matrice ruoli/RLS D3 e regole D4-D5;
+5. contratti API/Edge E4-E5;
+6. inventario funzionale B1-B4;
+7. roadmap e note descrittive.
+
+Le tabelle C2 e C3 devono contenere esattamente le stesse 32 entità. Ogni nuova tabella richiede una modifica esplicita e coordinata di ER, definizioni, registro C3.33, RLS, indici, retention, migrazione e test. Non è consentito aggiungere una tabella solo perché citata in una descrizione o in una API.
+
+## P2. Conteggio e integrità del modello dati
+
+Il modello canonico è composto da 32 tabelle:
+1. platform_settings
+2. profiles
+3. agencies
+4. agency_members
+5. venues
+6. venue_members
+7. staff_devices
+8. venue_modules
+9. subscriptions
+10. subscription_events
+11. partner_leads
+12. customers
+13. loyalty_transactions
+14. gift_cards
+15. flash_offers
+16. surveys
+17. survey_votes
+18. wheel_spins
+19. review_events
+20. private_feedbacks
+21. venue_tables
+22. table_calls
+23. waitlist_entries
+24. bookings
+25. quote_requests
+26. whatsapp_orders
+27. audit_logs
+28. consent_records
+29. gift_card_transactions
+30. flash_offer_claims
+31. push_subscriptions
+32. referral_events
+
+Il catalogo FK C3.33.2 contiene una sola FK per ogni relazione logica. La relazione `push_subscriptions.venue_id -> venues.id` e la relazione `push_subscriptions.profile_id -> profiles.id` sono ciascuna dichiarate una sola volta: le righe duplicate della versione precedente sono state rimosse. La nullabilità e il vincolo che distingue sottoscrizioni globali da sottoscrizioni legate a un locale devono essere espressi anche da CHECK, non lasciati a interpretazioni applicative.
+
+Prima di generare DDL, il team deve produrre una matrice automatica che confronti:
+- numero e nomi delle tabelle in C2, C3, diagramma ER e D3;
+- PK e UNIQUE referenziabili;
+- ogni FK figlia/padre, colonne e azione ON DELETE;
+- CHECK e indici;
+- policy RLS per ogni tabella;
+- test associati a ogni vincolo.
+La build della migrazione fallisce se un elemento è mancante, duplicato o divergente.
+
+## P3. Feedback privato: prova certa del consenso del mittente
+
+Il solo collegamento a un record di consenso appartenente allo stesso locale non è sufficiente. Prima di inserire `private_feedbacks`, l'operazione server-side deve provare nella stessa transazione che:
+1. il consenso è un evento `granted`, non un evento di revoca;
+2. la finalità è esattamente `private_feedback`;
+3. venue, soggetto e chiave di correlazione coincidono con il mittente corrente;
+4. il consenso era già valido al momento dell'invio;
+5. la versione dell'informativa e il testo/manifest della finalità sono identificabili;
+6. non esiste una revoca valida precedente o contestuale all'invio;
+7. il mittente non può scegliere liberamente un `consent_record_id` altrui dal client.
+
+Per utente registrato, il server confronta il customer_id derivato dalla sessione/token verificato, non quello dichiarato dal browser. Per utente anonimo, il backend genera o verifica una prova opaca e non prevedibile, legata a venue e finalità; `subject_key` è un HMAC generato server-side con chiave custodita in secret manager, mai un hash semplice di email/telefono. La chiave non viene inviata al client né registrata nei log.
+
+Il controllo di consenso, l'inserimento del feedback e l'eventuale registrazione dell'evento audit avvengono in una singola transazione. Una FK composita è necessaria ma non sostituisce la verifica dell'identità del soggetto. Il trigger o la RPC rifiuta il caso in cui il grant sia stato revocato prima dell'invio. Un grant successivamente revocato non rende retroattivamente illecito l'invio già effettuato, ma vieta ulteriori trattamenti basati su quel grant e attiva le regole di retention/cancellazione applicabili.
+
+Non sono ammessi feedback privati senza prova verificabile. Il link alla recensione pubblica rimane indipendente dal feedback e sempre disponibile a tutti, senza rating gating.
+
+## P4. Contratto transazionale comune
+
+Ogni endpoint che crea o modifica dati operativi deve seguire questa sequenza:
+1. autenticare il chiamante oppure verificare una challenge/token pubblico limitato;
+2. ricavare lato server identità, venue, agency, ruolo, membership e stato abbonamento;
+3. verificare modulo attivo, permesso, stato del record e limiti del piano;
+4. validare schema, lunghezze, formati, enum, importi e date;
+5. applicare rate limit e controlli anti-abuso;
+6. aprire una transazione DB;
+7. verificare una chiave idempotente per le operazioni ritentabili;
+8. bloccare le righe necessarie con lock coerenti e ordine di lock documentato;
+9. applicare l'operazione e scrivere ledger/audit nella stessa transazione;
+10. restituire solo i campi necessari al chiamante.
+
+Le risposte di errore hanno codici stabili e non rivelano se un cliente, un token, un'email o un locale esistano quando ciò faciliterebbe enumerazione. Un retry con la stessa idempotency key restituisce il risultato già registrato e non ripete l'effetto. La stessa chiave con payload differente viene rifiutata. Le chiavi idempotenti sono scoped per endpoint, tenant e attore e hanno retention documentata.
+
+Per operazioni concorrenti, il lock viene acquisito sempre nello stesso ordine per evitare deadlock. Le transazioni hanno timeout, rollback automatico in caso di errore e nessuna risposta di successo prima del commit.
+
+## P5. Contratti minimi delle operazioni economiche e concorrenti
+
+### P5.1 Fedeltà e movimenti punti
+- Ogni timbro, accredito, riscatto, rettifica o storno produce un record append-only in `loyalty_transactions`.
+- Il saldo visualizzato è una proiezione ricostruibile dal ledger; non è modificabile direttamente dal browser.
+- La RPC verifica venue, cliente, dispositivo Staff, permesso, piano, limiti e idempotency key.
+- Un riscatto blocca il record cliente o il saldo aggregato per serializzare operazioni simultanee e rifiuta saldo insufficiente.
+- Una rettifica è un movimento compensativo collegato all'operazione originaria, mai una modifica del movimento storico.
+
+### P5.2 Gift card
+- `gift_card_transactions` è la fonte contabile del saldo.
+- Emissione, ricarica, utilizzo, rimborso e rettifica sono eventi distinti con importo, valuta, saldo precedente e successivo, attore, motivazione e idempotency key.
+- L'importo deve essere positivo; il tipo di movimento determina il segno contabile.
+- Il saldo non può diventare negativo, salvo prodotto futuro con credito esplicitamente progettato.
+- Una sola transazione DB aggiorna ledger e proiezione del saldo. Il lock sulla gift card serializza utilizzi concorrenti.
+- Il sistema rifiuta doppio utilizzo della stessa operazione e verifica scadenza, stato, venue e autorizzazione.
+
+### P5.3 Offerte lampo
+- Gli stati che occupano capienza sono esclusivamente `reserved` e `redeemed`.
+- `reserved -> redeemed` mantiene occupato il posto; `reserved -> cancelled/expired` lo libera una sola volta.
+- Una claim terminale non può tornare a uno stato attivo.
+- Il contatore viene aggiornato nella stessa transazione della transizione di stato.
+- Il controllo della capienza avviene sotto lock sulla riga offerta; non è sufficiente leggere il contatore e poi inserire.
+- Un job di scadenza usa la stessa procedura transazionale dell'annullamento; non modifica direttamente il contatore.
+- Un controllo periodico riconcilia contatore e numero di claim attive; ogni discrepanza genera alert e non correzioni silenziose.
+
+### P5.4 Ruota
+- Probabilità e premi sono definiti dal locale e validati server-side; la somma delle probabilità attive deve essere esattamente 100% secondo la precisione dichiarata.
+- Il client invia solo la richiesta di giocare; non sceglie né propone l'esito.
+- Il backend usa un generatore casuale crittograficamente sicuro, registra configurazione/versione, risultato, data e chiave anti-replay.
+- Limiti per cliente/dispositivo/venue sono applicati server-side. Il risultato è restituito solo dopo il commit.
+
+### P5.5 Prenotazioni, agenda e waitlist
+- Le disponibilità sono calcolate in fuso orario del locale, memorizzate UTC e mostrate nel fuso configurato.
+- Le prenotazioni concorrenti sullo stesso slot non possono essere entrambe confermate oltre la capienza configurata.
+- Le regole di sovrapposizione sono espresse con vincoli/lock DB, non solo con controllo frontend.
+- Il token di annullamento è casuale, memorizzato come hash, monouso o revocabile e limitato alla singola prenotazione.
+- Preventivi e prenotazioni restano entità distinte: nessun fallback che scrive un preventivo in `bookings` o viceversa.
+- Waitlist espone al cliente soltanto la propria posizione/stato; la lista completa è accessibile solo a Staff/Business autorizzato.
+
+## P6. Sicurezza Supabase e modello autorizzativo
+
+La matrice D3 è una matrice di autorizzazione applicativa, non sostituisce grants PostgreSQL e policy effettive. Per ogni tabella si definiscono separatamente:
+- privilegi SQL dei ruoli `anon`, `authenticated` e `service_role`;
+- policy RLS SELECT/INSERT/UPDATE/DELETE;
+- accesso tramite RPC/Edge Functions;
+- ruolo applicativo e membership;
+- test automatico per ogni combinazione.
+
+Default deny è obbligatorio. Le tabelle operative e contenenti PII non sono leggibili direttamente da `anon`. Non si usa una policy permissiva `USING (true)` o `WITH CHECK (true)` per concedere accesso generalizzato a tabelle multi-tenant. Le policy permissive PostgreSQL si combinano con OR: aggiungere una policy restrittiva non neutralizza una vecchia policy permissiva che concede accesso.
+
+Le funzioni `SECURITY DEFINER` devono avere:
+- proprietario tecnico non usato dal client;
+- `search_path` fissato a schemi trusted;
+- nomi schema-qualificati per oggetti sensibili;
+- input validato e permessi EXECUTE minimi;
+- controllo esplicito di auth.uid(), membership, tenant, stato e ruolo;
+- nessuna fiducia in venue_id, agency_id, actor_id o ruolo forniti dal browser;
+- test di privilege escalation e chiamata anonima.
+
+Il ruolo `service_role` bypassa RLS e può essere usato soltanto in ambiente server. Ogni funzione che lo usa deve ricostruire tutte le autorizzazioni prima di leggere o scrivere. Le chiavi private LLM, VAPID, webhook e HMAC sono custodite in secret manager, ruotate e mai restituite nelle risposte API.
+
+### P6.1 Requisito di audit della situazione legacy
+L'audit già raccolto sul database 1.0 ha rilevato 14 tabelle e 216 colonne nello schema public, RLS attiva ma FORCE RLS non attiva, grants SELECT/INSERT/UPDATE/DELETE anche per anon su tutte le 14 tabelle esaminate e policy permissive con condizioni true su più tabelle. Questa combinazione è un rischio elevato e richiede verifica pratica immediata con test anon/authenticated, ma non costituisce da sola prova che ogni record sia stato letto da terzi.
+
+Questi risultati riguardano il database legacy esaminato e non devono essere attribuiti al database 2.0. Prima della migrazione:
+1. creare backup verificato;
+2. esportare grants, policy, funzioni, trigger, viste e schema;
+3. testare con ruoli anon/authenticated in staging;
+4. preparare una migrazione di sicurezza separata, revisionata e con rollback;
+5. revocare grants/policy legacy solo dopo aver verificato dipendenze e flussi;
+6. non usare mai `service_role` nel frontend.
+
+Nessuna modifica al database legacy è autorizzata da questo documento.
+
+## P7. Compatibilità e migrazione del codice 1.0
+
+L'analisi del vecchio `index.html` ha rilevato un'applicazione monolitica HTML/CSS/JavaScript di circa 630 KB, con chiamate Supabase REST dirette dal browser e logiche client-side che non devono essere considerate controlli di sicurezza. La chiave anon/publishable è pubblica per definizione e non va confusa con un segreto; la sicurezza deve dipendere da RLS, grants e API server-side.
+
+Difetti e vincoli da correggere nella migrazione:
+- hash Superadmin hardcoded nel frontend: eliminare il controllo client-side e usare Supabase Auth, ruolo amministrativo verificato server-side e MFA obbligatoria;
+- verifica password/hash agenzia nel browser: sostituire con Auth e membership server-side; non scaricare record contenenti hash per confrontarli nel client;
+- chiamate REST anon dirette a tabelle: mantenere soltanto letture pubbliche allowlist, trasferire scritture e dati sensibili a RPC/Edge Functions;
+- `localStorage` per richieste preventivo/prenotazione: migrare a persistenza server-side con idempotenza e conferma server; localStorage può conservare solo preferenze non sensibili;
+- fallback automatici tra colonne legacy: durante migrazione usare mapping esplicito e report degli scarti; non nascondere errori di schema;
+- vecchia Edge Function `spotly-ai`: introdurre `ai-copilot` con adapter/compatibilità temporanea, testare tutti i payload e poi deprecare `spotly-ai` solo dopo aver verificato che nessun client la utilizzi;
+- nessun token cliente, QR, codice breve o GPS può essere considerato autenticazione sufficiente per operazioni sensibili.
+
+La tabella legacy `negozi` presenta campi duplicati/alias potenziali (ad esempio moduli e stato abbonamento). Non cancellare o rinominare campi legacy prima di una mappatura completa delle letture/scritture, della riconciliazione dei valori e di un periodo di compatibilità. La migrazione è additive-first: nuove tabelle e mapping, dual-read/dual-write soltanto se strettamente necessario e controllato, verifica, cutover e successiva dismissione approvata.
+
+### P7.1 Mapping minimo database legacy
+| Tabella legacy | Destinazione 2.0 | Regola |
+|---|---|---|
+| agenzie_partner | agencies, agency_members | Verificare identità e proprietà prima di assegnare agency_id |
+| negozi | venues, venue_modules, subscriptions | Mappare tutti i 97 campi; non eliminare alias/duplicati prima di riconciliazione |
+| clienti | customers | Rigenerare token segreti; mai riutilizzare codici brevi come credenziali |
+| fedelta | loyalty_transactions / customers | Ricostruire saldo solo con evidenza; registrare opening balance con provenienza se manca ledger |
+| movimenti_punti | loyalty_transactions | Preservare segno, data, causale e riferimenti verificabili |
+| gift_cards | gift_cards / gift_card_transactions | Riconciliare saldo e movimenti; non inventare movimenti storici |
+| appuntamenti | bookings | Normalizzare stati e timezone |
+| prenotazioni_agenda | bookings | Deduplicare e verificare sovrapposizioni |
+| preventivi_richieste | quote_requests | Mantenere separato dai booking |
+| lista_attesa | waitlist_entries | Nuovo guest token; non esporre lista ad altri clienti |
+| chiamate_tavolo | venue_tables / table_calls | Ricostruire tavoli e audit, se la relazione è verificabile |
+| sondaggi | surveys / survey_votes | Migrare solo dati con struttura e provenienza sufficienti |
+| richieste_partner | partner_leads | Verificare ownership e attribuzione |
+| app_config | platform_settings / configurazioni | Separare valori pubblici e segreti; non migrare segreti in chiaro |
+
+La destinazione effettiva di ogni colonna deve essere registrata in un data dictionary con tipo, trasformazione, default, nullability, origine, conteggio, errori e regola di rollback. Il numero di tabelle e colonne legacy sopra indicato è un risultato dell'audit precedente e va riconfermato sul backup effettivo prima di un ETL.
+
+## P8. Radar Live, GPS e QR: regole finali
+
+- Il raggio predefinito è 80 metri, configurabile dal locale entro limiti di piattaforma.
+- GPS è una prova di prossimità, non identità e non autorizzazione.
+- La posizione viene richiesta solo al momento dell'azione, con informativa chiara; non si effettua tracking continuo.
+- La distanza viene calcolata server-side usando coordinate verificate e accuratezza dichiarata; accuratezza troppo bassa produce richiesta di fallback, non blocco definitivo.
+- Modalità `gps_required`: accetta GPS valido nel raggio, non QR come sostituto.
+- Modalità `qr_only`: accetta QR firmato valido, non GPS come sostituto.
+- Modalità `hybrid`: accetta GPS valido oppure QR firmato valido.
+- QR tavolo contiene identificatore pubblico e prova firmata con versione, scadenza/rotazione e contesto tavolo; non contiene segreti permanenti né PII.
+- Il server verifica firma, scadenza, versione, revoca, venue, tavolo, rate limit e anti-replay.
+- Un QR statico pubblico non è login e non autorizza letture di dati personali o operazioni economiche.
+- Il cooldown di chiamata è applicato server-side e per tavolo/tipo azione; localStorage è solo UX.
+- Se geolocalizzazione è negata, indisponibile o imprecisa in modalità ibrida, il cliente riceve istruzioni chiare per usare il QR del tavolo o un canale alternativo consentito.
+
+## P9. Moduli, customer experience e dashboard
+
+Il Control Center Business deve mantenere gli interruttori individuali e raggruppare i moduli per obiettivo e settore, senza rimuovere capacità già presenti:
+- Fidelizzazione: tessera, timbri, punti, premi, referral, gift card;
+- Coinvolgimento: ruota, compleanni, offerte lampo, sondaggi, recensioni/feedback;
+- Operatività: agenda/prenotazioni, preventivi, lista attesa, tavoli, chiamata cameriere, richiesta conto;
+- Vendita e presenza: menu/link, asporto WhatsApp, QR, locandine, card social, widget iframe;
+- Comunicazione: notifiche, team, chatbot Customer;
+- Intelligenza: Copilota AI Business e analytics.
+
+Preset per settore suggeriscono configurazioni, ma non attivano trattamenti o notifiche senza conferma del titolare. La dashboard iniziale mostra poche priorità operative, indicatori comprensibili e azioni rapide; funzioni avanzate restano accessibili senza sovraccaricare la home. Il QR pubblico carica solo moduli attivi e contenuti allowlist. La disattivazione nasconde la UI e blocca nuove operazioni, ma conserva dati e storico.
+
+Le due esperienze restano distinte: Business Console e Customer Experience condividono un backend, non una sessione né gli stessi permessi. White Label modifica branding e dominio/identità visiva, non i confini di sicurezza né la proprietà dei dati.
+
+## P10. Piani, abbonamenti e canali commerciali
+
+Listino di riferimento:
+- Locale Standard: 14,90 €/mese.
+- Locale AI: 29,90 €/mese, comprende Copilota Business e chatbot Customer con limiti d'uso espliciti.
+- Agenzia White Label: 79 €/mese.
+
+Vendita diretta e vendita tramite agenzie sono entrambe supportate. L'abbonamento locale e quello agenzia sono entità distinte. L'eventuale bundle agenzia + locali deve essere una regola commerciale versionata, non un comportamento implicito. Nella prima fase gli abbonamenti possono restare gestiti manualmente dal Superadmin; ogni attivazione, scadenza, pagamento ricevuto, sospensione e riattivazione genera `subscription_events` e `audit_logs`. Webhook e rinnovi automatici sono una fase futura, non prerequisito per la prima release.
+
+Il Superadmin dispone di una vista unica con locale/agenzia, proprietario, piano, stato, scadenza, origine vendita, branding e azioni consentite. Le azioni amministrative richiedono MFA, conferma, motivazione e audit. Agency Admin vede soltanto i locali della propria agenzia e non può modificare i piani globali o assumere privilegi Superadmin.
+
+## P11. AI e controllo dei costi
+
+Il piano AI da 29,90 €/mese comprende due moduli distinti:
+1. Copilota Business per Owner/Manager, con contesto autorizzato del locale;
+2. chatbot Customer, con sole informazioni pubbliche del locale e risposte alle richieste consentite.
+
+Per entrambi:
+- chiavi LLM esclusivamente server-side;
+- budget mensile e soglie per locale;
+- rate limit per utente, sessione e tenant;
+- limiti di token, timeout e retry;
+- logging minimizzato, senza prompt contenenti segreti;
+- fallback senza AI quando provider o budget non sono disponibili;
+- nessuna azione su pagamenti, prenotazioni, saldi o dati personali senza API deterministica e autorizzazione;
+- separazione dei contesti Business/Customer;
+- messaggio chiaro quando il limite incluso è raggiunto e nessun addebito extra senza consenso.
+
+Il numero di messaggi/token inclusi e il costo massimo sostenibile devono essere definiti prima del lancio commerciale; non si promette uso illimitato.
+
+## P12. Notifiche e integrazioni
+
+Gli eventi interni sono la fonte di verità. La UI in-app e gli aggiornamenti Realtime sono il canale primario a basso costo. Push è opzionale e revocabile. Email è soggetta a limiti e preferenze. WhatsApp/SMS sono premium o a consumo, mai inviati in massa senza opt-in, base giuridica e limiti di spesa.
+
+Ogni dispatch deve avere idempotency key, categoria, destinatario autorizzato, stato, tentativi e timestamp. Retry con backoff e dead-letter/alert dopo il numero massimo. Il payload push è minimale e non contiene PII sensibile. Il fallimento di un provider non deve bloccare la prenotazione o l'operazione core. Le preferenze di canale e i consensi marketing sono distinti dai consensi di servizio.
+
+## P13. Service worker e PWA
+
+La versione legacy di `sw.js` esaminata in precedenza conteneva la proprietà `vibrate` senza valore (`vibrate:,`), che rende il file JavaScript sintatticamente non valido se pubblicato esattamente in quella forma. Il file `sw.js` non è presente nel repository documentale `novawebagency3-tech/piano.1` al momento della revisione; la correzione deve quindi essere effettuata nel repository applicativo corretto durante una fase di implementazione autorizzata, non qui.
+
+Nella nuova versione, la proprietà `vibrate` deve avere un valore valido secondo Web Notifications API (array di numeri) oppure essere omessa. Test automatico obbligatorio: parsing/syntax check del service worker, install, activate, push, showNotification, aggiornamento cache, logout e assenza di cache di dati privati. Nessun service worker difettoso deve essere pubblicato.
+
+## P14. DDL, migrazioni e limiti di questa specifica
+
+La specifica funzionale e normativa è consolidata, ma il registro C3.33 non è di per sé un file SQL eseguibile. Non dichiarare il database pronto o sicuro solo perché le 32 tabelle sono descritte.
+
+Prima di qualsiasi migrazione il team deve produrre un pacchetto versionato composto da:
+1. DDL completo delle 32 tabelle, tipi, default, PK, UNIQUE, FK, CHECK e indici;
+2. grants e policy RLS complete per anon/authenticated/service_role e test per i sette ruoli applicativi;
+3. funzioni SQL/RPC e trigger, con owner, SECURITY DEFINER/INVOKER, search_path e grants EXECUTE;
+4. Edge Functions con schema input/output, auth, rate limit, idempotenza, error codes e segreti richiesti;
+5. migration up/down o piano di rollback per ogni release;
+6. seed minimo non contenente credenziali o dati reali;
+7. test SQL automatici per tenant isolation, concorrenza, append-only e default deny;
+8. report diff tra schema atteso e schema realmente applicato.
+
+Ogni migrazione deve essere additive-first, eseguita prima su ambiente isolato con dati sintetici, controllata da un secondo revisore e accompagnata da backup/restore testato. Vietato eseguire DDL direttamente su produzione durante la fase di stesura o senza approvazione esplicita del proprietario. Se un requisito non è determinabile dai dati disponibili, va registrato come decisione bloccante; non inventare colonne, vincoli o comportamenti per far apparire completo il pacchetto.
+
+## P15. Criteri di completamento del documento e del progetto
+
+Questa specifica è considerata completa come baseline progettuale quando:
+- le 32 tabelle sono nominate una sola volta e tutte le sezioni fanno riferimento allo stesso catalogo;
+- le FK duplicate sono eliminate;
+- ogni feedback privato è legato al consenso del mittente verificato server-side;
+- i sette ruoli sono distinti dai tre ruoli SQL;
+- nessun accesso anonimo diretto a tabelle con PII è ammesso;
+- i flussi economici e concorrenti sono transazionali e idempotenti;
+- review gating è eliminato;
+- GPS/QR seguono le tre modalità definite;
+- le funzioni 1.0 sono mappate e non rimosse senza decisione esplicita;
+- i piani e il chatbot sono coerenti con il listino;
+- i difetti legacy del frontend e service worker sono registrati;
+- le dipendenze non verificabili sono dichiarate come prerequisiti e non come fatti.
+
+Il progetto non è dichiarabile pronto per il go-live finché il DDL reale, grants/RLS, funzioni, test automatici, penetration test, backup/restore, migrazione e collaudo end-to-end non hanno superato i gate N e O.
+
+---
+
+# DOCUMENTO Q — REGISTRO DELLE DECISIONI APERTE CHE NON POSSONO ESSERE INVENTATE
+
+| ID | Decisione / evidenza necessaria | Responsabile | Gate |
+|---|---|---|---|
+| Q-01 | Numero di messaggi/token AI inclusi e soglia costo mensile per locale | Prodotto/Finanza | Prima del lancio AI |
+| Q-02 | Provider email, dominio autenticato, limiti e retention | Operations | Prima delle email |
+| Q-03 | Provider pagamenti, webhook, fiscalità e gestione rimborsi | Prodotto/Finanza | Prima del billing automatico |
+| Q-04 | Retention per clienti, feedback, consensi, audit e dati contabili | Privacy/Legale | Prima del go-live |
+| Q-05 | Durata e rotazione dei QR firmati, secret rotation e revoca | Security | Prima del Radar |
+| Q-06 | Quote Supabase/Reatime, dimensionamento e RPO/RTO contrattuali | Operations | Prima del go-live |
+| Q-07 | DDL e RLS reali verificati in staging rispetto al catalogo C3.33/D3 | Backend/Security | Prima di qualsiasi migrazione |
+| Q-08 | Compatibilità PWA/service worker sui browser supportati | QA | Prima del rilascio |
+| Q-09 | Mapping colonna-per-colonna del database legacy e report di riconciliazione | Data/Backend | Prima dell'ETL |
+| Q-10 | Policy commerciale bundle agenzia + locali | Prodotto/Finanza | Prima della vendita bundle |
+| Q-11 | Modalità di verifica identità Customer per recupero tessera e GDPR | Security/Privacy | Prima della registrazione Customer |
+| Q-12 | Criteri e processo di cancellazione/anonymizzazione per dati personali soggetti a retention | Privacy/Backend | Prima del go-live |
+
+Nessun elemento Q è una licenza a introdurre default arbitrari. Ogni decisione viene chiusa con valore, motivazione, owner, data e test/contratto associato.
+
+**Fine della baseline definitiva di progettazione Spotly 2.0 — versione 2.1.**
