@@ -1,4 +1,4 @@
-# SPOTLY 2.0 — SPECIFICA TECNICA COMPLETA
+#SPOTLY 2.0 — SPECIFICA TECNICA COMPLETA
 ## Documento di prodotto, architettura, sicurezza, database, migrazione e criteri di accettazione
 
 **Versione:** 2.0 — revisione consolidata  
@@ -148,6 +148,42 @@ Legenda: **R** = riscontrato nel vecchio codice; **P** = progettato per 2.0; **V
 - La presenza di UI per gift card, referral o ruota non dimostra da sola la sicurezza dei saldi, dei bonus o delle estrazioni.
 - Le chiamate REST Supabase del vecchio client non dimostrano che tutte le operazioni siano protette da policy equivalenti a quelle progettate in 2.0.
 
+## B4. Matrice operativa completa funzione → modulo → dati → API → ruoli
+
+Le destinazioni sono contratti progettuali, non prova di implementazione già avvenuta. Le chiamate anonime non leggono direttamente tabelle riservate; i flussi pubblici usano endpoint con output allowlist.
+
+| Funzione 1.0 | Tabelle 2.0 principali | API/Edge Function 2.0 | Ruoli ammessi 2.0 | Regola di preservazione |
+|---|---|---|---|---|
+| Business Console e dashboard locale | venues, venue_members, venue_modules, subscriptions | business-bootstrap, venue-settings | Owner, Manager scoped | Mantiene configurazione e dashboard, senza privilegi Customer |
+| Customer Experience e QR cliente | customers, loyalty_transactions, venue_modules | public-venue-bootstrap, public-card-view | Customer, anon con token limitato | QR mostra solo moduli pubblici attivi del locale |
+| Tessera, timbri, punti, premi e cassa | customers, loyalty_transactions, staff_devices | public-loyalty-register, counter-loyalty-action | Customer, Owner, Manager, Staff Device | Ledger atomico, idempotente e non enumerabile |
+| Referral B2C | customers, referral_events, loyalty_transactions | referral-process | Customer per richiesta/stato proprio; server per attribuzione/bonus | Inviter, invited, stato, bonus e storni tracciati |
+| Referral B2B/partner | partner_leads, agencies, referral_events, subscriptions, subscription_events | referral-process, admin-subscription-action | Agency Admin scoped; Superadmin | Trial/attribuzione solo dopo validazione server-side |
+| Compleanni | customers, consent_records, venue_modules | customer-profile-update, notification-dispatch | Customer; Business scoped per consultazione necessaria | Finalità birthday_promo separata e revocabile |
+| Gift card | gift_cards, gift_card_transactions, customers | gift-card-action, public-card-view | Owner/Manager/Staff autorizzato; Customer solo carta propria | Saldo sempre riconciliato col ledger, mai negativo |
+| Ruota | wheel_spins, customers, venue_modules | public-engagement | Customer o anon con token/proof; server RNG | Esito server-side, limiti e anti-replay |
+| Offerte lampo | flash_offers, flash_offer_claims, customers | flash-offer-claim, public-engagement | Business per gestione; Customer/anon per claim; Staff per riscatto | Capienza atomica, codice hash e stato claim |
+| Sondaggi | surveys, survey_votes | public-engagement | Business scoped; Customer/anon per voto | Dedup per sondaggio e voter pseudonimo |
+| Preventivi | quote_requests, customers | public-quote-submit | Customer/anon invio; Business scoped gestione | Non confondere con bookings |
+| Appuntamenti/prenotazioni | bookings, customers | public-booking-create, public-booking-cancel | Customer/anon con token; Business scoped | Disponibilità e concorrenza gestite server-side |
+| Tavoli, chiamata cameriere e conto | venue_tables, table_calls | public-table-call | Customer/anon con QR/GPS proof; Staff/Business scoped | Cooldown, firma QR, audit e stato |
+| Radar Live | venues, venue_tables, table_calls | public-table-call | Customer/anon con consenso posizione | Raggio configurato 80m di default; fallback QR secondo modalità |
+| Lista d'attesa | waitlist_entries | public-engagement, waitlist-manage | Customer/anon con token; Staff/Business scoped | Token ospite e accesso solo alla propria posizione |
+| Menu digitale | venues, venue_modules | public-venue-bootstrap | Customer/anon; Business per configurazione link | Preserva link esterno, non presume editor menu |
+| Asporto/WhatsApp | whatsapp_orders, customers | public-whatsapp-order-log | Customer/anon; Business per consultazione | Registra richiesta, non dichiara fulfillment o pagamento |
+| QR, locandine, card social | venues, venue_modules | public-venue-bootstrap; generazione asset lato app | Business; pubblico solo contenuti autorizzati | Mantiene generazione/stampa e template |
+| Widget iframe | venues, venue_modules | public-venue-bootstrap | Business configura; anon legge allowlist | Embed isolato, origine e CSP controllate |
+| Team/Staff | staff_devices, venue_members, audit_logs | staff-device-auth | Owner/Manager; Staff Device nel proprio scope | Pairing monouso, token hash e revoca |
+| Notifiche | push_subscriptions, venues, profiles | push-subscription-manage, notification-dispatch | Profilo/dispositivo proprio; Business scoped per dispatch | Endpoint/chiavi cifrati; VAPID solo server-side |
+| Copilota AI | venues, venue_modules, subscriptions, audit_logs | ai-copilot | Owner/Manager con piano/modulo attivo | Mantiene Copilota Business; chatbot Customer separato |
+| Superadmin | platform_settings, agencies, venues, subscriptions, audit_logs | admin-subscription-action, admin-platform | Superadmin con MFA | Nessun segreto o service_role nel browser |
+| Agenzie White Label | agencies, agency_members, venues, partner_leads, referral_events | agency-admin APIs, referral-process | Agency Admin nel proprio agency_id | Isolamento cross-agency obbligatorio |
+| Piani, trial e abbonamenti | subscriptions, subscription_events, audit_logs | admin-subscription-action, billing-webhook | Superadmin; Agency Admin limitato | Storico non cancellabile, webhook idempotenti |
+| Feedback e recensioni | private_feedbacks, consent_records, review_events | public-review-action | Customer/anon; Business scoped | Link pubblico neutrale; feedback privato facoltativo |
+| Privacy e consensi | consent_records, customers, private_feedbacks | consent-manage, gdpr-export, gdpr-erasure | Soggetto proprio; Business con permessi limitati | Finalità distinte, prova versionata e revoca |
+| PWA/service worker | venue_modules (config pubblica), asset statici | bootstrap allowlist; nessuna API per cache privata | Tutti secondo area | Cache solo asset statici; nessun dato sensibile offline |
+| Backup/export | audit_logs, dati tenant autorizzati | gdpr-export, backup workflow | Owner per perimetro; Superadmin operativo | Export verificato, auditato e minimizzato |
+
 ## B3. Separazione recensioni e feedback
 
 Il comportamento legacy che invia voti alti verso Google e voti bassi verso un canale privato costituisce review gating. In 2.0 è vietato.
@@ -161,7 +197,7 @@ Nuovo flusso:
 
 ---
 
-# DOCUMENTO C — DATABASE DEFINITIVO: 28 TABELLE
+# DOCUMENTO C — DATABASE DEFINITIVO: 32 TABELLE
 
 ## C1. Convenzioni
 
@@ -175,7 +211,7 @@ Nuovo flusso:
 - Le righe storiche usano soft-delete/archiviazione quando la cancellazione distruggerebbe audit o riferimenti.
 - \`ON DELETE CASCADE\` è ammesso solo per dati derivati e non storici, dopo valutazione. Non è ammesso per audit, consensi, eventi di abbonamento e ledger economici.
 
-## C2. Elenco canonico — esattamente 28 tabelle
+## C2. Elenco canonico — esattamente 32 tabelle
 
 | # | Tabella | Scope | Funzione |
 |---:|---|---|---|
@@ -207,8 +243,21 @@ Nuovo flusso:
 | 26 | whatsapp_orders | locale | Log richieste asporto WhatsApp |
 | 27 | audit_logs | piattaforma/tenant | Audit append-only |
 | 28 | consent_records | locale/cliente | Consensi e revoche granulari |
+| 29 | gift_card_transactions | locale/gift card | Ledger append-only dei movimenti gift card |
+| 30 | flash_offer_claims | locale/offerta | Richieste e utilizzi idempotenti delle offerte |
+| 31 | push_subscriptions | locale/dispositivo | Sottoscrizioni Web Push revocabili |
+| 32 | referral_events | locale/agenzia/referral | Attribuzione e storico bonus referral append-only |
 
-Questo elenco è canonico. Ogni diagramma, definizione SQL, elenco indici, matrice RLS, piano test e documentazione deve usare gli stessi nomi e lo stesso conteggio. Nessuna tabella aggiuntiva può essere introdotta senza aggiornare esplicitamente il conteggio e tutte le matrici.
+Questo elenco è canonico. Ogni diagramma, definizione SQL, elenco indici, matrice RLS, piano test e documentazione deve usare gli stessi 32 nomi e lo stesso conteggio. Nessuna tabella aggiuntiva può essere introdotta senza aggiornare esplicitamente il conteggio e tutte le matrici.
+
+### C2.1 Diagramma ER logico testuale
+
+- `agencies 1—N agency_members`; `agencies 1—N venues`; `venues 1—N venue_members, staff_devices, venue_modules, subscriptions, customers`.
+- `customers 1—N loyalty_transactions, wheel_spins, consent_records`; `customers 1—N gift_cards` tramite `issued_to_customer_id` opzionale; `customers 1—N referral_events` come invitante/invitato, sempre con FK composite sul locale.
+- `gift_cards 1—N gift_card_transactions`; `flash_offers 1—N flash_offer_claims`; `surveys 1—N survey_votes`; `venue_tables 1—N table_calls`.
+- `private_feedbacks N—1 consent_records` per la prova specifica; `push_subscriptions N—1 profiles` e, quando dispositivo locale, `N—1 venues`.
+- `subscriptions 1—N subscription_events`; `partner_leads 1—N referral_events` quando il referral è B2B. Le relazioni opzionali sono nulle, mai sostituite con identificatori inventati.
+- `audit_logs` registra gli attori e gli eventi correlati tramite riferimenti non distruttivi; non è una tabella padre da cui dipendono ledger o consensi.
 
 ## C3. Definizione logica delle tabelle
 
@@ -317,7 +366,7 @@ Le seguenti sono specifiche di colonne e vincoli da tradurre in DDL durante la f
 - \`provider text\`, \`provider_customer_ref text\`, \`provider_subscription_ref text\`
 - \`archived_at timestamptz\`, \`created_at\`, \`updated_at\`
 - CHECK XOR: se scope_type=agency valorizzare solo agency_id; se venue valorizzare solo venue_id.
-- Nessuna cancellazione fisica ordinaria. Una sottoscrizione archiviata conserva ID e riferimenti agli eventi.
+- `UNIQUE(venue_id,id)` e `UNIQUE(agency_id,id)` per FK composite di scope; FK opzionali a `venues(id)`/`agencies(id)` con CHECK XOR coerente con scope_type. Nessuna cancellazione fisica ordinaria. Una sottoscrizione archiviata conserva ID e riferimenti agli eventi.
 
 ### 10. subscription_events
 - \`id uuid PK\`
@@ -342,7 +391,7 @@ Le seguenti sono specifiche di colonne e vincoli da tradurre in DDL durante la f
 - \`status text CHECK new|contacted|qualified|converted|rejected\`
 - \`referral_code text\`, \`converted_at timestamptz\`
 - \`created_at\`, \`updated_at\`
-- PII accessibile soltanto ai ruoli autorizzati e con retention definita.
+- `UNIQUE(agency_id,id)` per FK composite; FK composite `(agency_id,venue_id) -> venues(agency_id,id)` quando lead associato a locale dell'agenzia; `referred_by_venue_id` deve essere collegato a venue dello stesso agency scope quando l'attribuzione è agency-based. PII accessibile soltanto ai ruoli autorizzati e con retention definita.
 
 ### 12. customers
 - \`id uuid PK\`
@@ -386,7 +435,7 @@ Le seguenti sono specifiche di colonne e vincoli da tradurre in DDL durante la f
 - \`expires_at timestamptz NULL\`, \`issued_to_customer_id uuid NULL\`
 - \`created_at\`, \`updated_at\`
 - \`UNIQUE(venue_id,id)\`, \`UNIQUE(venue_id,code_hash)\`
-- FK composita per cliente, se presente. I movimenti di saldo vanno registrati in audit/ledger transazionale; non affidarsi a decrementi client-side.
+- FK composita opzionale `(venue_id,issued_to_customer_id) -> customers(venue_id,id) ON DELETE RESTRICT`. `UNIQUE(venue_id,id)` è chiave padre di `gift_card_transactions`. I movimenti sono registrati esclusivamente in gift_card_transactions; non affidarsi a decrementi client-side.
 
 ### 15. flash_offers
 - \`id uuid PK\`
@@ -512,7 +561,7 @@ Le seguenti sono specifiche di colonne e vincoli da tradurre in DDL durante la f
 - \`contact_name text\`, \`contact_ciphertext text NULL\`
 - \`status text CHECK new|in_progress|sent|accepted|rejected|closed\`
 - \`created_at\`, \`updated_at\`, \`UNIQUE(venue_id,id)\`, \`UNIQUE(venue_id,request_code)\`
-- FK composita per customer se valorizzato.
+- FK composita opzionale `(venue_id,customer_id) -> customers(venue_id,id) ON DELETE RESTRICT`.
 - Non usare bookings come tabella fallback per preventivi.
 
 ### 26. whatsapp_orders
@@ -524,7 +573,7 @@ Le seguenti sono specifiche di colonne e vincoli da tradurre in DDL durante la f
 - \`total_amount numeric(12,2) NULL\`, \`currency char(3) NULL\`
 - \`status text CHECK prepared|whatsapp_opened|submitted|cancelled\`
 - \`created_at\`, \`updated_at\`, \`UNIQUE(venue_id,id)\`, \`UNIQUE(venue_id,order_reference)\`
-- FK composita per customer se valorizzato.
+- FK composita opzionale `(venue_id,customer_id) -> customers(venue_id,id) ON DELETE RESTRICT`.
 - Il log non prova che WhatsApp abbia consegnato o accettato l'ordine. Non registrare numeri personali hardcoded.
 
 ### 27. audit_logs
@@ -554,15 +603,102 @@ Le seguenti sono specifiche di colonne e vincoli da tradurre in DDL durante la f
 - FK composita opzionale \`(venue_id,customer_id) -> customers(venue_id,id)\`.
 - Append-only: una revoca è un nuovo record/evento collegato logicamente al consenso originario; non si sovrascrive né si elimina la prova precedente.
 
+### 29. gift_card_transactions
+- `id uuid PK`, `venue_id uuid NOT NULL`, `gift_card_id uuid NOT NULL`.
+- `movement_type text NOT NULL CHECK IN (issue, reload, redeem, refund, adjustment)`; `amount numeric(12,2) NOT NULL CHECK (amount > 0)`; `currency char(3) NOT NULL`.
+- `balance_before numeric(12,2) NOT NULL CHECK (balance_before >= 0)`, `balance_after numeric(12,2) NOT NULL CHECK (balance_after >= 0)`.
+- `operation_ref text NULL`, `idempotency_key text NOT NULL`, `actor_profile_id uuid NULL`, `actor_device_id uuid NULL`, `created_at timestamptz NOT NULL DEFAULT now()`.
+- `UNIQUE(venue_id,id)`, `UNIQUE(venue_id,idempotency_key)`; FK composita `(venue_id,gift_card_id) -> gift_cards(venue_id,id)`; attore collegato a profilo/dispositivo secondo tipo, senza accettare actor auto-dichiarato.
+- Append-only. Importo e saldo sono registrati nella stessa transazione che blocca la gift card con `SELECT ... FOR UPDATE`; redeem rifiuta saldo insufficiente; refund/adjustment richiedono permesso e riferimento compensativo. Vietati doppi utilizzi tramite idempotency key e riferimento operazione.
+
+### 30. flash_offer_claims
+- `id uuid PK`, `venue_id uuid NOT NULL`, `flash_offer_id uuid NOT NULL`, `customer_id uuid NULL`, `subject_ref_hash text NULL`.
+- Almeno uno tra `customer_id` e `subject_ref_hash` deve essere valorizzato; se customer anonimo usare identificatore pseudonimo HMAC server-side, non PII in chiaro.
+- `claim_code_hash text NOT NULL`, `status text NOT NULL CHECK IN (requested, reserved, redeemed, expired, cancelled, rejected)`.
+- `requested_at timestamptz NOT NULL DEFAULT now()`, `redeemed_at timestamptz NULL`, `redeemed_by_profile_id uuid NULL`, `idempotency_key text NOT NULL`.
+- `UNIQUE(venue_id,id)`, `UNIQUE(venue_id,idempotency_key)`, `UNIQUE(venue_id,claim_code_hash)`; FK composite `(venue_id,flash_offer_id) -> flash_offers(venue_id,id)` e FK customer opzionale composita.
+- Prenotazione claim e incremento `claims_count` avvengono atomicamente con UPDATE condizionale su finestra, stato e capienza; il contatore rappresenta claim attivi secondo regola esplicita, decrementato solo da transizione terminale ammessa, mai da update client.
+
+### 31. push_subscriptions
+- `id uuid PK`, `venue_id uuid NULL`, `profile_id uuid NULL`, `device_ref_hash text NULL`.
+- Almeno uno tra `profile_id` e `device_ref_hash` è obbligatorio; per scope locale `venue_id` è obbligatorio. `endpoint_hash text NOT NULL UNIQUE`, `endpoint_ciphertext text NOT NULL`, `p256dh_ciphertext text NOT NULL`, `auth_ciphertext text NOT NULL`.
+- `created_at timestamptz NOT NULL DEFAULT now()`, `last_used_at timestamptz NULL`, `revoked_at timestamptz NULL`, `expires_at timestamptz NULL`, `user_agent_family text NULL`.
+- Endpoint e chiavi cifrati con chiave gestita server-side; endpoint hash per dedup; mai restituire chiavi o endpoint a ruoli non autorizzati. FK a `profiles` e `venues` con RESTRICT/SET NULL solo dopo policy di retention; revoca logica, cleanup schedulato dopo scadenza e retention.
+
+### 32. referral_events
+- `id uuid PK`, `venue_id uuid NULL`, `agency_id uuid NULL`, `partner_lead_id uuid NULL`, `referrer_customer_id uuid NULL`, `referred_customer_id uuid NULL`.
+- `referral_type text NOT NULL CHECK IN (customer, partner, agency)`; `event_type text NOT NULL CHECK IN (created, attributed, qualified, bonus_accrued, bonus_granted, reversed, rejected, expired)`.
+- `status text NOT NULL CHECK IN (pending, attributed, qualified, rewarded, reversed, rejected, expired)`; `attribution_code_hash text NULL`, `bonus_type text NULL`, `bonus_amount numeric(12,2) NULL CHECK (bonus_amount >= 0)`, `bonus_currency char(3) NULL`, `bonus_points integer NULL CHECK (bonus_points >= 0)`.
+- `idempotency_key text NOT NULL`, `related_event_id uuid NULL`, `created_at timestamptz NOT NULL DEFAULT now()`, `actor_profile_id uuid NULL`, `metadata jsonb NOT NULL DEFAULT '{}'` senza PII non necessaria.
+- Almeno un contesto valido: venue, agency o partner lead; referrer e referred non possono coincidere. FK composite per coppie cliente/locale e agency/lead; UNIQUE su idempotency key nel relativo scope. Evento append-only; annullamento e storno tramite nuovi eventi compensativi collegati a `related_event_id`.
+- Il bonus è maturato solo dopo evento di qualificazione verificato server-side; erogazione atomica e unica; impedire self-referral, cicli, account duplicati e attribuzioni multiple incompatibili.
+
+## C3.33 Registro completo delle FK composite e dei vincoli di tenant
+
+Questa sezione è normativa e integra le FK indicate nelle singole definizioni C3. Ogni vincolo va materializzato nel DDL della tabella figlia; il codice applicativo non sostituisce la protezione PostgreSQL.
+
+| Tabella figlia | Colonne figlie | Tabella padre | Colonne padre | Obbligatorietà e regola |
+|---|---|---|---|---|
+| venues | agency_id | agencies | id | FK semplice nullable; un locale può essere indipendente |
+| venues | agency_id, referred_by_venue_id | venues | agency_id, id | opzionale; locale referente deve appartenere alla stessa agenzia |
+| agency_members | agency_id | agencies | id | obbligatoria; profile_id → profiles.id |
+| venue_members | venue_id | venues | id | obbligatoria; profile_id → profiles.id |
+| staff_devices | venue_id | venues | id | obbligatoria; created_by → profiles.id |
+| venue_modules | venue_id | venues | id | obbligatoria; updated_by → profiles.id |
+| subscriptions | venue_id, id | chiave padre subscriptions | venue_id, id | UNIQUE(venue_id,id), valorizzata solo per scope venue |
+| subscriptions | agency_id, id | chiave padre subscriptions | agency_id, id | UNIQUE(agency_id,id), valorizzata solo per scope agency; CHECK XOR scope |
+| subscription_events | venue_id, subscription_id | subscriptions | venue_id, id | opzionale secondo scope; ON DELETE RESTRICT |
+| subscription_events | agency_id, subscription_id | subscriptions | agency_id, id | opzionale secondo scope; ON DELETE RESTRICT; CHECK XOR |
+| partner_leads | agency_id | agencies | id | nullable; lead piattaforma senza agenzia ammesso |
+| partner_leads | agency_id, venue_id | venues | agency_id, id | opzionale; venue deve appartenere alla stessa agenzia |
+| partner_leads | agency_id, id | chiave padre partner_leads | agency_id, id | UNIQUE necessario per referral B2B |
+| customers | venue_id | venues | id | obbligatoria |
+| customers | venue_id, referred_by_customer_id | customers | venue_id, id | opzionale; stesso locale; self-referral vietato |
+| loyalty_transactions | venue_id, customer_id | customers | venue_id, id | obbligatoria; ON DELETE RESTRICT |
+| gift_cards | venue_id, issued_to_customer_id | customers | venue_id, id | opzionale; ON DELETE RESTRICT |
+| gift_card_transactions | venue_id, gift_card_id | gift_cards | venue_id, id | obbligatoria; ON DELETE RESTRICT |
+| flash_offers | venue_id | venues | id | obbligatoria |
+| flash_offer_claims | venue_id, flash_offer_id | flash_offers | venue_id, id | obbligatoria; ON DELETE RESTRICT |
+| flash_offer_claims | venue_id, customer_id | customers | venue_id, id | opzionale; ON DELETE RESTRICT |
+| surveys | venue_id | venues | id | obbligatoria |
+| survey_votes | venue_id, survey_id | surveys | venue_id, id | obbligatoria; ON DELETE RESTRICT |
+| survey_votes | venue_id, customer_id | customers | venue_id, id | opzionale; anonimo se NULL e voter_hash presente |
+| wheel_spins | venue_id, customer_id | customers | venue_id, id | obbligatoria; ON DELETE RESTRICT |
+| private_feedbacks | venue_id, customer_id | customers | venue_id, id | opzionale; ON DELETE RESTRICT |
+| private_feedbacks | venue_id, consent_record_id | consent_records | venue_id, id | obbligatoria; ON DELETE RESTRICT e verifica soggetto/finalità |
+| venue_tables | venue_id | venues | id | obbligatoria |
+| table_calls | venue_id, venue_table_id | venue_tables | venue_id, id | obbligatoria; ON DELETE RESTRICT |
+| waitlist_entries | venue_id | venues | id | obbligatoria; token ospite hash |
+| bookings | venue_id, customer_id | customers | venue_id, id | opzionale; ON DELETE RESTRICT |
+| quote_requests | venue_id, customer_id | customers | venue_id, id | opzionale; ON DELETE RESTRICT |
+| whatsapp_orders | venue_id, customer_id | customers | venue_id, id | opzionale; ON DELETE RESTRICT |
+| audit_logs | agency_id, venue_id | venues | agency_id, id | quando entrambi valorizzati devono corrispondere; per audit piattaforma usare venue_id NULL |
+| consent_records | venue_id, customer_id | customers | venue_id, id | opzionale; se anonimo customer_id NULL e subject_ref_hash obbligatorio |
+| push_subscriptions | venue_id | venues | id | nullable solo per dispositivo globale; scope locale obbligatorio per notifiche venue |
+| push_subscriptions | profile_id | profiles | id | opzionale per device anonimo registrato con challenge |
+| referral_events | venue_id, referrer_customer_id | customers | venue_id, id | opzionale; obbligatoria se referral B2C con invitante cliente |
+| referral_events | venue_id, referred_customer_id | customers | venue_id, id | opzionale; obbligatoria se referral B2C convertito |
+| referral_events | agency_id, partner_lead_id | partner_leads | agency_id, id | opzionale; obbligatoria per referral partner/agency B2B |
+| referral_events | related_event_id | referral_events | id | FK semplice self-reference per evento compensativo, ON DELETE RESTRICT |
+
+**Regole DDL obbligatorie:**
+- Ogni tabella figlia espone la propria PK UUID e, se è padre di relazioni tenant-scoped, una UNIQUE esatta sulle colonne composite referenziate.
+- Le FK composite usano ON DELETE RESTRICT per entità e storico operativo. Le relazioni opzionali usano colonne nullable coerenti; CHECK XOR impedisce che una parte dello scope sia valorizzata senza l'altra.
+- Ogni colonna FK è indicizzata sul lato figlio. La FK semplice a venues/agencies è ammessa solo quando non esiste un secondo identificatore tenant da confrontare; quando entrambi sono presenti si usa la FK composite.
+- Le relazioni agency-scoped non possono collegare un lead, locale o membro a un'agenzia differente. Le relazioni venue-scoped non possono collegare cliente, movimento, feedback, claim o chiamata a un altro locale.
+- Le relazioni tra profili e tenant (venue_members, agency_members, staff_devices, push_subscriptions) richiedono anche verifica di membership/ownership lato autorizzazione: la FK garantisce integrità, non concede accesso.
+
 ## C4. Relazioni e FK composite obbligatorie
 
-Ogni tabella tenant-scoped che contiene un riferimento a un'altra tabella tenant-scoped deve usare FK composite. Esempi SQL concettuali:
+Ogni tabella tenant-scoped che contiene un riferimento a un'altra tabella tenant-scoped deve usare FK composite. Le nuove tabelle 29–32 seguono la stessa regola. Esempi SQL concettuali:
 
 \`\`\`sql
 -- Le tabelle padre espongono prima UNIQUE(venue_id,id)
 ALTER TABLE customers ADD CONSTRAINT customers_venue_id_id_uq UNIQUE (venue_id,id);
 ALTER TABLE venue_tables ADD CONSTRAINT venue_tables_venue_id_id_uq UNIQUE (venue_id,id);
 ALTER TABLE surveys ADD CONSTRAINT surveys_venue_id_id_uq UNIQUE (venue_id,id);
+ALTER TABLE gift_cards ADD CONSTRAINT gift_cards_venue_id_id_uq UNIQUE (venue_id,id);
+ALTER TABLE flash_offers ADD CONSTRAINT flash_offers_venue_id_id_uq UNIQUE (venue_id,id);
 
 ALTER TABLE table_calls
   ADD CONSTRAINT table_calls_same_venue_table_fk
@@ -588,21 +724,68 @@ ALTER TABLE private_feedbacks
   ADD CONSTRAINT feedback_same_venue_consent_fk
   FOREIGN KEY (venue_id, consent_record_id)
   REFERENCES consent_records (venue_id,id) ON DELETE RESTRICT;
+
+ALTER TABLE gift_card_transactions
+  ADD CONSTRAINT gift_card_tx_same_venue_card_fk
+  FOREIGN KEY (venue_id, gift_card_id)
+  REFERENCES gift_cards (venue_id,id) ON DELETE RESTRICT;
+
+ALTER TABLE flash_offer_claims
+  ADD CONSTRAINT flash_claim_same_venue_offer_fk
+  FOREIGN KEY (venue_id, flash_offer_id)
+  REFERENCES flash_offers (venue_id,id) ON DELETE RESTRICT;
+
+ALTER TABLE flash_offer_claims
+  ADD CONSTRAINT flash_claim_same_venue_customer_fk
+  FOREIGN KEY (venue_id, customer_id)
+  REFERENCES customers (venue_id,id) ON DELETE RESTRICT;
+
+ALTER TABLE referral_events
+  ADD CONSTRAINT referral_referrer_same_venue_fk
+  FOREIGN KEY (venue_id, referrer_customer_id)
+  REFERENCES customers (venue_id,id) ON DELETE RESTRICT;
+
+ALTER TABLE referral_events
+  ADD CONSTRAINT referral_referred_same_venue_fk
+  FOREIGN KEY (venue_id, referred_customer_id)
+  REFERENCES customers (venue_id,id) ON DELETE RESTRICT;
+
+ALTER TABLE referral_events
+  ADD CONSTRAINT referral_same_agency_lead_fk
+  FOREIGN KEY (agency_id, partner_lead_id)
+  REFERENCES partner_leads (agency_id,id) ON DELETE RESTRICT;
 \`\`\`
 
-L'esempio è illustrativo: durante la migrazione verificare prima PK/unique già presenti per non duplicare vincoli. Estendere lo stesso schema a bookings, quote_requests, whatsapp_orders, survey_votes.customer_id, gift_cards.issued_to_customer_id, customers.referred_by_customer_id e ogni altra FK tenant-scoped.
+L'esempio è illustrativo: durante la migrazione verificare prima PK/unique già presenti per non duplicare vincoli. Applicare esplicitamente FK composite anche a `bookings.customer_id`, `quote_requests.customer_id`, `whatsapp_orders.customer_id`, `survey_votes.customer_id`, `gift_cards.issued_to_customer_id`, `customers.referred_by_customer_id`, `gift_card_transactions`, `flash_offer_claims`, `referral_events` e ogni altra FK tenant-scoped. Per relazioni opzionali usare colonne nullable e MATCH SIMPLE, con vincoli CHECK che impediscano stati parziali incoerenti. Per agency-scoped usare `(agency_id,id)`; non consentire link tra agency diverse.
+
+Vincoli aggiuntivi obbligatori:
+
+- `referral_events.referrer_customer_id` e `referred_customer_id` implicano `venue_id IS NOT NULL`; `partner_lead_id` implica `agency_id IS NOT NULL`. Un CHECK impedisce combinazioni scope/identità parziali o contraddittorie.
+- Per `push_subscriptions`, `profile_id` riferisce `profiles(id)` e `venue_id` riferisce `venues(id)`; l'associazione profilo-locale è autorizzata verificando membership o challenge dispositivo, non dedotta dalla sola FK.
+- Per `gift_card_transactions`, valuta uguale a quella della gift card e `balance_after = balance_before + delta` sono verificati nella RPC/trigger transazionale; il tipo movimento determina il segno del delta.
+- Per `flash_offer_claims`, `customer_id` e `subject_ref_hash` sono alternativi o coesistenti solo se il backend dimostra che appartengono alla stessa sessione/soggetto.
 
 Regola di accettazione: deve fallire a livello PostgreSQL ogni tentativo di collegare un figlio del tenant A a un padre del tenant B, anche se il chiamante usa una Edge Function con bug.
 
-## C5. Vincoli per ledger e concorrenza
+### C5.1 Indici e vincoli aggiuntivi
 
-- Punti, timbri, gift card e premi: scrittura tramite transazione DB; idempotency key obbligatoria.
+- `gift_card_transactions(venue_id,gift_card_id,created_at DESC)`; unique `(venue_id,idempotency_key)`; check importo positivo, saldo non negativo e currency uguale alla carta.
+- `flash_offer_claims(venue_id,flash_offer_id,status,requested_at)`; unique `(venue_id,idempotency_key)`, unique claim code hash; partial index per claim attivi e redemption pending.
+- `push_subscriptions(endpoint_hash)` unique; indici su `profile_id,revoked_at`, `venue_id,revoked_at` e `expires_at`; nessun indice su segreti in chiaro.
+- `referral_events(venue_id,referrer_customer_id,created_at)`, `(venue_id,referred_customer_id)`, `(agency_id,partner_lead_id)`; unique idempotency key per scope; unique parziale per una sola attribuzione qualificata per referred/scope.
+- Tutte le FK devono avere indice sul lato figlio; aggiungere indici a `venue_id`, `agency_id`, stato e timestamp usati da policy RLS e query.
+
+## C5.2 Vincoli per ledger e concorrenza
+
+- Punti, timbri, gift card e premi: scrittura tramite transazione DB; idempotency key obbligatoria. Gift card usa `gift_card_transactions` come ledger di riferimento, non il solo saldo denormalizzato.
 - Saldi: calcolati o aggiornati nella stessa transazione che inserisce il movimento.
 - Ruota: configurazione con probabilità positive e somma esatta 100%; estrazione server-side.
-- Offerte: UPDATE condizionale atomico con controllo \`claims_count < max_claims\`.
+- Offerte: `flash_offer_claims` e UPDATE condizionale atomico con controllo \`claims_count < max_claims\`.
 - Sondaggi: unique su \`venue_id,survey_id,voter_hash\`.
 - Prenotazioni: lock/constraint per impedire sovrapposizioni.
 - Tavoli: cooldown indicizzato per tavolo e tipo chiamata.
+- Referral: eventi di attribuzione, maturazione, erogazione e storno in `referral_events`; self-referral e duplicati bloccati da vincoli e funzione server.
+- Push: endpoint univoco hash, chiavi cifrate, revoca immediata e cleanup differito.
 - Storici: reversal/compensating event; mai modificare retroattivamente il ledger.
 
 ---
@@ -621,6 +804,20 @@ Regola di accettazione: deve fallire a livello PostgreSQL ogni tentativo di coll
 
 \`service_role\` è un'identità tecnica server-side e non un ottavo ruolo applicativo. Non deve essere esposta nel browser né usata per aggirare controlli senza una funzione server verificata.
 
+## D1.1 Ruoli tecnici Supabase/PostgreSQL e mapping applicativo
+
+- `anon`: ruolo SQL/JWT per richieste senza sessione Supabase autenticata. Nessun accesso diretto alle tabelle operative o contenenti PII; solo funzioni/RPC pubbliche allowlist.
+- `authenticated`: ruolo SQL/JWT per sessione Supabase Auth valida. Non equivale a Owner, Manager, Agency Admin o Customer: il ruolo applicativo si ricava da `auth.uid()` e membership attiva persistita in `agency_members`/ `venue_members`, oppure da token Customer/Staff dedicato validato server-side.
+- `service_role`: credenziale privilegiata server-side che bypassa RLS. Mai nel browser, bundle, localStorage o log. Ogni Edge Function che la usa deve ricostruire identità, membership, tenant, scope, piano e permesso prima di eseguire operazioni; il bypass RLS non è autorizzazione applicativa.
+- **Superadmin:** flag/membership amministrativa protetta, MFA verificata e audit; non derivabile da input o claim modificabile dal client.
+- **Agency Admin:** membership attiva con agency_id persistito; accesso limitato all'agenzia e ai locali associati.
+- **Business Owner/Manager:** membership attiva nel locale; Owner e Manager sono distinti da ruolo e permessi persistiti.
+- **Staff Device:** token casuale ad alta entropia con hash, revoca e scope verificati server-side; non usare un JWT Owner condiviso.
+- **Customer:** token opaco legato al record cliente o sessione autenticata associata; accesso esclusivamente ai propri record.
+- **Public Anon:** chiamante anonimo, non membro; nessun ruolo operativo implicito.
+
+I custom claims JWT non sono fonte autoritativa per tenant o ruolo se possono essere scritti dal client. La membership viene verificata sul database o tramite claim firmati dal backend con strategia di revoca/refresh documentata. `authenticated` senza membership attiva non accede alle righe Business; `anon` non ottiene SELECT diretta sulle tabelle operative.
+
 ## D2. Legenda matrice RLS
 
 - **R** = SELECT scoped, limitato alle righe del tenant e ai campi necessari.
@@ -632,7 +829,7 @@ Regola di accettazione: deve fallire a livello PostgreSQL ogni tentativo di coll
 
 La matrice indica capacità massime e non sostituisce le policy SQL specifiche. Dove è indicato F, la tabella resta chiusa al ruolo e la funzione controlla identità, tenant, input, rate limit e stato.
 
-## D3. Matrice completa 28 tabelle × 7 ruoli
+## D3. Matrice completa 32 tabelle × 7 ruoli
 
 | Tabella | Superadmin | Agency Admin | Owner | Manager | Staff Device | Customer | Public Anon |
 |---|---|---|---|---|---|---|---|
@@ -664,18 +861,24 @@ La matrice indica capacità massime e non sostituisce le policy SQL specifiche. 
 | whatsapp_orders | R | R own agency limited | R own venue | R own venue | — | F own reference | F create log |
 | audit_logs | R | R own agency limited | R own venue | R limited | — | — | — |
 | consent_records | R | R own agency limited | R own venue | R limited | — | F own grant/revoke | F grant/revoke |
+| gift_card_transactions | R | R own agency aggregate | R own venue | R own venue | F redeem/issue scoped | F own history | F redeem by one-time token |
+| flash_offer_claims | R | R own agency aggregate | R own venue | R own venue | F redeem scoped | F own claim/status | F claim by public flow |
+| push_subscriptions | R | R own agency metadata | R own venue metadata | R own venue metadata | R self/revoke | R/U own/revoke | F subscribe via endpoint |
+| referral_events | R | R own agency | R own venue aggregate | R own venue aggregate | — | R own referral status | F create attribution request |
 
 ## D4. Default deny e superfici pubbliche
 
-- RLS abilitata su tutte le 28 tabelle.
+- RLS abilitata su tutte le 32 tabelle.
 - Nessuna policy generica \`USING (true)\` su tabelle operative.
-- Nessuna policy anon di SELECT su customers, profiles, subscriptions, audit_logs, consent_records, private_feedbacks o ledger.
+- Nessuna policy anon di SELECT su customers, profiles, subscriptions, audit_logs, consent_records, private_feedbacks, push_subscriptions o ledger (inclusi gift_card_transactions, referral_events e claim).
 - Le operazioni pubbliche passano da RPC/Edge Functions con output allowlist.
 - Le viste pubbliche devono essere security-invoker ove supportato e comunque testate con ruolo anonimo; se serve security-definer, usare funzione minimale, owner controllato e search_path fisso.
 - Ogni funzione SECURITY DEFINER deve verificare esplicitamente tenant e ruolo e non deve accettare un tenant ID come autorizzazione sufficiente.
 - I ruoli Manager e Staff hanno scope più ristretto dell'Owner; l'applicazione verifica anche i permessi di modulo.
 - Le policy non si basano su claim JWT personalizzati modificabili dal client.
 - I test verificano anche UPDATE/DELETE, non solo SELECT.
+
+**Mappatura JWT/membership:** Superadmin deriva da membership/flag amministrativo non modificabile dal client e MFA verificata; Agency Admin da `agency_members` attiva e `agency_id` derivato dal DB; Owner/Manager da `venue_members` attiva e ruolo persistito; Staff Device da token casuale con hash, revoca e scope verificati; Customer da token tessera o sessione associata al customer; Public Anon da `anon` con sole funzioni pubbliche allowlist. Il ruolo `authenticated` da solo non conferisce accesso a righe Business o Customer.
 
 ## D5. Funzioni autorizzative centralizzate
 
@@ -726,6 +929,8 @@ Il codice personale breve (es. 5 caratteri) è un identificatore operativo per l
 6. Revoca imposta revoked_at/is_active=false e invalida immediatamente richieste successive.
 7. Ogni azione staff verifica venue_id, scope, stato dispositivo e modulo.
 
+Le policy per `gift_card_transactions`, `flash_offer_claims` e `referral_events` non concedono INSERT/UPDATE diretti al browser: tutte le transizioni passano dalle funzioni transazionali. `push_subscriptions` consente registrazione/revoca del proprio endpoint solo tramite endpoint dedicato; le chiavi sono scritte cifrate server-side.
+
 ## E4. Catalogo Edge Functions
 
 Le seguenti funzioni sono progettate; non si dichiara che siano già distribuite.
@@ -739,6 +944,10 @@ Le seguenti funzioni sono progettate; non si dichiara che siano già distribuite
 | public-table-call | Verifica GPS/QR e crea chiamata | anon con proof |
 | public-review-action | Click recensione e feedback separato | anon rate-limited |
 | public-engagement | Ruota, offerte, sondaggi e waitlist | anon/customer |
+| gift-card-action | Emissione, ricarica, utilizzo, rimborso e rettifica gift card con ledger | Owner/Manager/Staff autorizzato; token cliente limitato |
+| flash-offer-claim | Claim, riscatto, scadenza e contatore atomico offerte | anon/customer + Staff redemption |
+| referral-process | Attribuzione, qualificazione, bonus e storni referral | server-side; Owner/Agency Admin per consultazione scoped |
+| push-subscription-manage | Registrazione, aggiornamento e revoca endpoint push; cifratura chiavi | profilo/dispositivo autenticato o challenge monouso |
 | public-booking-create | Creazione prenotazione/appuntamento | anon/customer |
 | public-booking-cancel | Annullamento con token monouso | token cancellazione |
 | public-quote-submit | Invio richiesta preventivo | anon/customer |
@@ -831,6 +1040,9 @@ Per ogni consenso conservare:
 Il consenso non deve essere preselezionato. La revoca deve essere accessibile e avere effetto sui trattamenti futuri.
 
 ## G2. Collegamento private_feedbacks / consent_records
+
+Controllo transazionale obbligatorio: il backend deve confrontare customer_id oppure subject_ref_hash del feedback con lo stesso soggetto del record di consenso; verificare purpose = private_feedback, status = granted, captured_at <= submitted_at, assenza di revoca efficace prima dell'invio e policy_version valida in quella data. La versione dell'informativa e l'hash del testo mostrato devono essere conservati nella prova. Il solo vincolo di venue non basta. Per soggetti anonimi il subject_ref_hash deve essere un HMAC con chiave server-side e ambito limitato al locale/finalità.
+
 
 - \`private_feedbacks.consent_record_id\` obbligatorio.
 - FK composita su \`venue_id,consent_record_id\`.
@@ -948,7 +1160,7 @@ Il Copilota è un modulo opzionale per Owner/Manager. Il contesto è caricato la
 
 Canali previsti:
 - Realtime per dashboard attiva;
-- Web Push per dispositivi autorizzati;
+- Web Push per dispositivi autorizzati tramite `push_subscriptions` (endpoint e chiavi cifrati, revoca e scadenza);
 - ntfy per topic del locale;
 - email transazionale opzionale;
 - WhatsApp tramite link o provider autorizzato.
@@ -1029,6 +1241,10 @@ La migrazione è un progetto futuro separato. Nessuna lettura/scrittura di produ
 | feedback legacy | private_feedbacks solo se base e prova valide | Non inventare consensi retroattivi |
 | recensioni/link | venues.google_review_url, review_events solo nuovi click | Rimuovere gating |
 | configurazioni browser | venue_modules | Migrare solo valori verificati, non token o segreti |
+| saldi/movimenti gift card | gift_cards, gift_card_transactions | Riconciliare saldi e movimenti; se lo storico non esiste, registrare saldo di apertura con provenienza verificata, senza inventare transazioni |
+| utilizzi offerte | flash_offer_claims | Importare solo claim verificabili e non scaduti; altrimenti partire da zero e documentare il limite |
+| dispositivi push | push_subscriptions | Non migrare endpoint/chiavi legacy in chiaro; richiedere nuova sottoscrizione e cifrare server-side |
+| referral B2C/B2B | referral_events, partner_leads | Migrare attribuzioni dimostrabili; non ricalcolare bonus non provati |
 
 ## K3. Passaggi
 
@@ -1111,7 +1327,7 @@ La soglia temporale del rollback va misurata in staging e non promessa senza pro
 
 ## Fase 0 — Fondamenta e governance
 - Repository/app 2.0 e ambienti separati.
-- Schema delle 28 tabelle.
+- Schema delle 32 tabelle.
 - FK composite e indici.
 - Auth, MFA, ruoli e RLS.
 - Test cross-tenant/cross-agency.
@@ -1166,9 +1382,10 @@ La soglia temporale del rollback va misurata in staging e non promessa senza pro
 
 ## N1. Database e RLS
 
-- [ ] Esistono esattamente 28 tabelle canoniche.
-- [ ] Tutte le 28 tabelle hanno RLS attiva.
+- [ ] Esistono esattamente 32 tabelle canoniche.
+- [ ] Tutte le 32 tabelle hanno RLS attiva.
 - [ ] Ogni tabella ha policy esplicite per i sette ruoli.
+- [ ] gift_card_transactions, flash_offer_claims, push_subscriptions e referral_events sono incluse in ER, FK, indici, retention, RLS e test.
 - [ ] Default deny verificato.
 - [ ] Nessuna SELECT anon su PII, ledger, consensi, feedback, audit o abbonamenti.
 - [ ] Cross-tenant read/write fallisce.
@@ -1195,9 +1412,15 @@ La soglia temporale del rollback va misurata in staging e non promessa senza pro
 - [ ] Timbro/riscatto è atomico e idempotente.
 - [ ] Referral auto-referenza e doppio bonus sono bloccati.
 - [ ] Gift card non può andare in saldo negativo.
+- [ ] Ogni emissione/ricarica/utilizzo/rimborso/rettifica crea un movimento gift_card_transactions idempotente e append-only.
+- [ ] Saldo gift card e ledger quadrano dopo operazioni concorrenti, retry e storni.
 - [ ] Ruota rifiuta configurazioni con probabilità non valide e usa RNG server-side.
 - [ ] Replay ruota è bloccato.
 - [ ] Offerta non supera max_claims sotto concorrenza.
+- [ ] Claim duplicati, claim scaduti e codici riutilizzati sono rifiutati.
+- [ ] Referral B2C e B2B registra invitante, invitato, scope, attribuzione, stato, bonus maturato/erogato e annullamento.
+- [ ] Self-referral, referral circolari, attribuzioni duplicate e doppio bonus sono rifiutati.
+- [ ] Push subscription memorizza solo endpoint/chiavi cifrati, revoca immediatamente e non è accessibile ad anon.
 - [ ] Sondaggio non accetta doppio voto per chiave dedup.
 
 ## N4. Radar, tavoli e waitlist
@@ -1261,8 +1484,8 @@ La soglia temporale del rollback va misurata in staging e non promessa senza pro
 
 ## O1. Correzioni strutturali introdotte in questa revisione
 
-1. **Conteggio database:** canonizzate esattamente 28 tabelle e inserita \`consent_records\` nell'elenco principale, nel diagramma logico, nella matrice RLS e nei test.
-2. **RLS:** creata matrice completa 28 tabelle × 7 ruoli, con default deny e superfici pubbliche via RPC/Edge Functions.
+1. **Conteggio database:** canonizzate 32 tabelle, incluse consent_records e le quattro nuove tabelle, in elenco, diagramma logico, definizioni, matrice RLS e test.
+2. **RLS:** matrice completa 32 tabelle × 7 ruoli, con default deny e superfici pubbliche via RPC/Edge Functions.
 3. **FK composite:** portate nel Documento C le relazioni tenant-scoped, incluse table_calls/venue_tables, loyalty_transactions/customers, survey_votes/surveys e wheel_spins/customers.
 4. **Feedback e consensi:** \`private_feedbacks\` richiede un riferimento composito a \`consent_records\`; consensi granulari, versionati e revocabili senza cancellazione della prova.
 5. **Abbonamenti:** \`subscription_events\` è append-only, FK RESTRICT e storico persistente in sospensione, cancellazione, archiviazione e disattivazione.
@@ -1272,7 +1495,11 @@ La soglia temporale del rollback va misurata in staging e non promessa senza pro
 9. **Business/Customer:** esperienze distinte con backend tenant condiviso e API pubbliche minimizzate.
 10. **Modularità:** QR pubblico mostra solo moduli attivi e configurazioni allowlist.
 11. **Migrazione:** nessuna funzione legacy viene dichiarata migrata finché non è mappata, riconciliata e testata.
-12. **Stato implementativo:** la specifica non presenta funzioni progettate come già rilasciate.
+12. **Ledger gift card:** introdotta gift_card_transactions con FK composite, idempotenza, transazioni atomiche e storno compensativo.
+13. **Claim offerte:** introdotta flash_offer_claims con limiti atomici, codice non enumerabile e stati tracciati.
+14. **Push:** introdotta push_subscriptions con endpoint/chiavi cifrati server-side, revoca e scadenza.
+15. **Referral:** introdotta referral_events per attribuzione, qualificazione, bonus, reversal e anti-auto-referral.
+16. **Stato implementativo:** la specifica non presenta funzioni progettate come già rilasciate.
 
 ## O2. Criticità aperte da risolvere prima del go-live
 
@@ -1291,17 +1518,29 @@ La soglia temporale del rollback va misurata in staging e non promessa senza pro
 ## O3. Regola finale di rilascio
 
 Spotly 2.0 può essere dichiarato pronto soltanto quando:
-1. tutte le 28 tabelle sono allineate tra DDL, diagramma, RLS e test;
+1. tutte le 32 tabelle sono allineate tra definizioni, diagramma, RLS, indici, retention e test;
 2. i sette ruoli superano i test di isolamento;
 3. tutte le relazioni tenant-scoped sono protette da FK composite;
-4. ledger, gift card, ruota, offerte e prenotazioni sono transazionali;
+4. loyalty ledger, gift_card_transactions, referral_events, ruota, flash_offer_claims e prenotazioni sono transazionali;
 5. i consensi sono granulari e i feedback collegati a prove valide;
-6. gli eventi subscription sono persistenti e non cancellabili a cascata;
+6. subscription_events, loyalty_transactions, gift_card_transactions, referral_events, consent_records e audit_logs sono append-only con privilegi, RLS e protezioni server-side; nessun ON DELETE CASCADE distrugge lo storico;
 7. le funzioni 1.0 sono mappate e testate nella nuova esperienza;
 8. il review gating è assente;
 9. QR, GPS e Radar rispettano le modalità configurate;
 10. backup, restore e rollback sono stati provati;
 11. nessun segreto è esposto nel bundle;
 12. la suite funzionale, sicurezza, privacy e regressione è superata.
+
+## O4. Meccanismi effettivi di immutabilità e conservazione
+
+Per tutte le tabelle storiche/ledger (`subscription_events`, `loyalty_transactions`, `gift_card_transactions`, `referral_events`, `consent_records`, `audit_logs`):
+
+1. Revocare i privilegi SQL diretti `UPDATE` e `DELETE` ai ruoli applicativi e al ruolo API ordinario; nessuna policy RLS concede tali operazioni.
+2. Aggiungere trigger `BEFORE UPDATE OR DELETE` che rifiutano sempre la mutazione per le tabelle ledger/storiche. Non prevedere eccezioni applicative o bypass ordinari; eventuali interventi straordinari su backup/restore sono fuori dal normale piano applicativo, approvati e auditati.
+3. Le Edge Functions invocano RPC transazionali con permessi minimi; le RPC possono solo inserire nuovi eventi e aggiornare proiezioni/saldi denormalizzati nella stessa transazione.
+4. Rettifiche, rimborsi, revoche e annullamenti sono nuovi eventi compensativi collegati all'evento originario; l'evento originario resta immutato.
+5. FK verso lo storico usano `ON DELETE RESTRICT`/soft archive; mai `ON DELETE CASCADE`. La retention è definita per categoria e obbligo legale; alla scadenza si applica anonimizzazione o pseudonimizzazione solo se compatibile con audit e obblighi.
+
+Per `push_subscriptions`, endpoint e chiavi sono cifrati a riposo con chiave server-side; revoca logica immediata, rimozione fisica solo dopo scadenza/retention e senza compromettere audit minimo. Per `flash_offer_claims`, gli stati possono cambiare solo tramite RPC autorizzata; conservare gli eventi di riscatto e annullamento nell'audit.
 
 **Fine specifica tecnica Spotly 2.0 — revisione consolidata.**
