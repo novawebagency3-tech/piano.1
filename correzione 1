@@ -18,10 +18,10 @@ Problema nella bozza precedente / 1.0: in Spotly 1.0 moduli attivi, metadati neg
 Conseguenza e correzione: in Spotly 2.0 zero configurazioni di business risiedono solo in localStorage. Tutto vive in venues, venue_modules e venue_tables. Preventivi (quote_requests) e Prenotazioni (bookings) hanno tabelle, flussi ed endpoint distinti.
 Incoerenza sul Conteggio Tabelle tra Schema ER (Doc C) e Matrice RLS (Doc E)
 Problema nella bozza precedente: il conteggio dichiarato (21 tabelle) non corrispondeva in modo esatto a tutti gli archi del diagramma ER né includeva le tabelle necessarie a separare venue_tables, review_events e private_feedbacks.
-Conseguenza e correzione: lo schema consolidato conta esattamente 27 tabelle, numerate #1–#27 con corrispondenza 1:1 tra Diagramma ER (Doc C), elenco dettagliato (Doc C) e Matrice RLS (Doc E).
+Conseguenza e correzione: lo schema consolidato conta esattamente 28 tabelle, numerate #1–#28 con corrispondenza 1:1 tra Diagramma ER (Doc C), elenco dettagliato (Doc C) e Matrice RLS (Doc E).
 DECISIONI TECNICHE CONSOLIDATE
 Stack & Costo Zero Iniziale: Frontend React + TypeScript + Vite (SPA modulare) su Vercel Free + Supabase Free (PostgreSQL, Auth, RLS, Storage, Edge Functions Deno) + GitHub Free. Nessun servizio a pagamento obbligatorio al lancio.
-Database Unico Multi-Tenant con Isolamento Forte: Un solo database Supabase con venue_id e agency_id su ogni entità tenant-scoped, RLS abilitata su tutte le 27 tabelle senza eccezioni, policy default-deny e funzioni helper SECURITY DEFINER con search_path bloccato.
+Database Unico Multi-Tenant con Isolamento Forte: Un solo database Supabase con venue_id e agency_id su ogni entità tenant-scoped, RLS abilitata su tutte le 28 tabelle senza eccezioni, policy default-deny e funzioni helper SECURITY DEFINER con search_path bloccato.
 Separazione Spotly Business vs Spotly Customer: Unica codebase monorepo/modulare con entrypoint separati o route isolate (app.spotly... / /business, /c/:slug per Customer, /admin per Superadmin, /agency per White-Label) che condividono un unico motore centrale di moduli, temi e permessi.
 Identità Visiva Preservata: Palette primaria Spotly 1.0 (Blu #2563EB, Smeraldo #059669), 4 temi selezionabili (blu, smeraldo, bordeaux, nero), logo ufficiale e override White-Label per le agenzie partner (logo_url, primary_color, nome agenzia, banner e link pagamento custom).
 UX Adattiva per Settore: Nessuna barra con 16 tab statici. L'onboarding applica un sector_preset (Ristorazione/Bar, Parrucchiere/Estetica, Negozio/Retail, Palestra/Wellness, Studio/Servizi, Agenzia/Altro) che pre-attiva in venue_modules solo i moduli pertinenti, lasciando piena libertà di attivazione/disattivazione al titolare.
@@ -80,7 +80,7 @@ Text
 |                                       | Service Role controllato / User JWT       |
 |                                       v                                           |
 |  +-----------------------------------------------------------------------------+  |
-|  | PostgreSQL 15+ (27 Tabelle + Trigger Anti-Escalation + RLS Obbligatoria)   |  |
+|  | PostgreSQL 15+ (28 Tabelle + Trigger Anti-Escalation + RLS Obbligatoria)   |  |
 |  | + Supabase Realtime (Radar Live Sala, Lista Attesa, Notifiche Dashboard)    |  |
 |  | + Supabase Storage (Loghi White-Label, Loghi Negozi — bucket con policy)    |  |
 |  +-----------------------------------------------------------------------------+  |
@@ -120,7 +120,7 @@ Tutte le funzionalità reali di Spotly 1.0 vengono preservate, ripulite dai debi
 22	Superadmin Console	Gestione globale locali, cambio piano in tempo reale, estensione/sospensione trial, gestione agenzie White-Label (creazione/eliminazione/branding), gestione lead partner.	Accesso protetto da Supabase Auth + MFA (aal2) + RLS; nessun hash admin nel bundle JS.
 23	Programma Agenzie White-Label	Pannello agenzia dedicato per gestire i propri locali affiliati, personalizzare logo, colore primario, nome agenzia, banner e link pagamento propri.	Isolamento stretto cross-agency garantito da RLS + test automatizzati.
 24	Piani, Abbonamenti, Backup GDPR & PWA	3 piani ufficiali (Essenziale 14,90 €/mese, Completo + AI 29,90 €/mese, Agenzia White-Label 79,00 €/mese), trial 15gg/30gg, export JSON completo GDPR, installazione PWA offline-ready.	Gestione manual-first abbonamenti in Fase 1 (subscriptions + subscription_events); audit su ogni export/cancellazione GDPR.
-DOCUMENTO C — SCHEMA DATABASE COMPLETO (27 TABELLE VERIFICATE 1:1)
+DOCUMENTO C — SCHEMA DATABASE COMPLETO (28 TABELLE VERIFICATE 1:1)
 1. Diagramma ER (Entità e Relazioni Principali)
 Text
 [platform_settings]
@@ -148,7 +148,7 @@ Text
                             |
                             +----------(1:N)----> [wheel_spins]
 (Nota di coerenza: venues ha anche un'auto-relazione referred_by_venue_id -> venues(id) ON DELETE SET NULL; customers ha un'auto-relazione referred_by_customer_id -> customers(id) ON DELETE SET NULL; agencies.owner_user_id -> profiles(id).)
-2. Elenco Numerato Completo delle 27 Tabelle
+2. Elenco Numerato Completo delle 28 Tabelle
 #1 platform_settings
 Colonne: key text PK, value_json jsonb NOT NULL, description text, updated_by uuid FK -> profiles(id) ON DELETE SET NULL, updated_at timestamptz NOT NULL DEFAULT now().
 Scopo: catalogo prezzi ufficiali, configurazione banner globali, feature flag globali (es. AI kill-switch).
@@ -242,14 +242,14 @@ Recensioni neutrali & Feedback privati	R	-	R/W stato lettura	R/W stato lettura	-
 Agenda (bookings) & Preventivi (quote_requests)	R	-	R/W	R/W	R (sola lettura agenda)	Gestisce propria prenotazione (token)	Invia prenotazione / richiesta preventivo
 AI Copilot	R	-	Usa (se piano >= Completo AI)	Usa (se piano >= Completo AI)	-	-	-
 Export GDPR JSON / Eliminazione locale	R/W	R (export propria agenzia)	R/W (proprio locale)	-	-	Richiede export/delete propria tessera	-
-DOCUMENTO E — PROGETTAZIONE RLS PER TUTTE LE 27 TABELLE
+DOCUMENTO E — PROGETTAZIONE RLS PER TUTTE LE 28 TABELLE
 Funzioni Helper SECURITY DEFINER (con SET search_path = public, auth)
 is_superadmin(): verifica auth.uid() IS NOT NULL, profiles.is_superadmin = true e claim JWT aal = 'aal2'.
 is_agency_member(p_agency_id uuid): verifica appartenenza in agency_members per auth.uid().
 is_venue_owner(p_venue_id uuid): verifica role = 'owner' in venue_members (o venues.owner_user_id = auth.uid()).
 is_venue_manager_or_owner(p_venue_id uuid): verifica appartenenza in venue_members oppure che il locale appartenga a un'agenzia in cui auth.uid() è agency_member.
 has_active_subscription(p_venue_id uuid): verifica in subscriptions che il locale (e l'eventuale agenzia gestore) sia in stato trial (non scaduto) o active.
-Politiche Tabella per Tabella (Corrispondenza esatta #1–#27)
+Politiche Tabella per Tabella (Corrispondenza esatta #1–#28)
 platform_settings: SELECT pubblico per chiavi marcate pubbliche (es. piani); ALL solo is_superadmin().
 profiles: SELECT/UPDATE solo id = auth.uid() o is_superadmin(). INSERT gestito da trigger auth.users; trigger blocca modifica di is_superadmin da client.
 agencies: SELECT pubblico limitato (tramite view/RPC sicura per branding pubblico) o per is_agency_member(id) / is_superadmin(); INSERT/UPDATE/DELETE is_superadmin(), UPDATE limitato a campi branding per agency_owner.
@@ -346,12 +346,12 @@ spotly-2/
 │       ├── supabase.ts           # Client tipizzato
 │       └── api.ts                # Wrapper Edge Functions con gestione errori chiara IT/EN
 └── supabase/
-    ├── migrations/               # DDL 27 tabelle + indici + trigger + funzioni helper + RLS
+    ├── migrations/               # DDL 28 tabelle + indici + trigger + funzioni helper + RLS
     ├── functions/                # Le 11 Edge Functions Deno
     └── tests/                    # Test integrazione RLS, cross-tenant, anti-enumerazione, GPS+QR
 DOCUMENTO H — PIANO DI SVILUPPO AGGIORNATO PER FASI
 (Allineato 1:1 al piano riportato al punto 6 della Sezione Finale)
-Fase 0 — Fondamenta Database, Auth, RLS & Edge Security: progetto Supabase dedicato 2.0, migrazioni 27 tabelle, trigger anti-escalation, funzioni SECURITY DEFINER, RLS completa, test SQL/integrazione isolamento cross-tenant e cross-agency, MFA Superadmin.
+Fase 0 — Fondamenta Database, Auth, RLS & Edge Security: progetto Supabase dedicato 2.0, migrazioni 28 tabelle, trigger anti-escalation, funzioni SECURITY DEFINER, RLS completa, test SQL/integrazione isolamento cross-tenant e cross-agency, MFA Superadmin.
 Fase 1 — Core Engine, Moduli & Abbonamenti Manual-First: Module Engine, preset settoriali, temi/White-Label, gestione manual-first piani (14,90€/29,90€/79,00€), trial 15gg/30gg, subscription_events, Superadmin Console e Agency Admin Console.
 Fase 2 — Spotly Business & Customer Core (Fedeltà, Cassa, Recensioni Neutrali, Gift Card): cassa 5 caratteri, tessera card_secret_token, QR locale + locandine A4/A5, recensioni neutrali + feedback privati opzionali, onboarding e modalità Staff pairing.
 Fase 3 — Sala, Prenotazioni, Preventivi & Engagement: Radar Live Tavoli (GPS OR signed QR), lista d'attesa live, agenda .ics, preventivi 3-step separati, asporto WhatsApp 0%, ruota server-RNG, offerte lampo, sondaggi, widget iframe.
@@ -359,7 +359,7 @@ Fase 4 — Moduli Opzionali, PWA & Hardening Pre-Lancio: AI Copilot contestuale 
 DOCUMENTO I — PIANO DI TEST & CRITERI DI VERIFICA
 Nessun controllo descritto in questo documento viene considerato sicuro sulla carta: la sicurezza e l'affidabilità devono essere dimostrate dai seguenti test automatici e manuali obbligatori prima del rilascio:
 Test Isolamento Cross-Tenant (venue A vs venue B):
-Utente Owner del locale A tenta SELECT/UPDATE/DELETE verso record di locale B su tutte le 27 tabelle (diretto PostgREST e via Edge Function): atteso 0 righe / HTTP 403.
+Utente Owner del locale A tenta SELECT/UPDATE/DELETE verso record di locale B su tutte le 28 tabelle (diretto PostgREST e via Edge Function): atteso 0 righe / HTTP 403.
 Test Isolamento Cross-Agency (agency A vs agency B):
 Agency Admin A tenta lettura locali, lead, abbonamenti o cambio piano di un locale appartenente ad Agency B o indipendente: atteso HTTP 403.
 Test Anti-Enumerazione & Protezione PII:
@@ -411,7 +411,7 @@ Reso coesistente GPS Radar Live e QR Firmato ai tavoli: aggiunta la tabella venu
 Rafforzata protezione anti-enumerazione e sicurezza token: vietato l'accesso pubblico PII tramite codice a 5 caratteri; introdotto card_secret_hash, staff_devices con pairing monouso e scope per ruolo, e MFA aal2 obbligatoria per Superadmin.
 Confermata centralizzazione configurazioni: eliminata la dipendenza da localStorage per moduli, metadati e configurazioni (venue_modules + venues), e separato quote_requests da bookings.
 Resa manual-first la gestione abbonamenti in Fase 1: rimosso il billing-webhook dalla Fase 1, sostituito da admin-subscription-action + subscription_events append-only.
-Allineato 1:1 lo schema database (27 tabelle esatte): uniformati diagramma ER (Doc C), elenco tabelle/colonne/indici/vincoli (Doc C) e matrice RLS completa (Doc E).
+Allineato 1:1 lo schema database (28 tabelle esatte): uniformati diagramma ER (Doc C), elenco tabelle/colonne/indici/vincoli (Doc C) e matrice RLS completa (Doc E).
 Esplicitati test obbligatori come prova di sicurezza: aggiunti test cross-tenant, cross-agency, anti-enumeration, non-gating e GPS+QR in Doc I.
 2. Funzionalità preservate (100% da Spotly 1.0)
 Tessera fedeltà digitale, QR SPOTLY-CARD, codice personale 5 caratteri (no 0/O/1/I) e cassa veloce con +1 Timbro / Riscatta Premio (senza telefono nella cassa timbri).
@@ -427,7 +427,7 @@ Rischio policy/legale recensioni: risolto eliminando il review gating.
 Blocco clienti indoor senza GPS: risolto affiancando token QR tavolo firmato e revocabile al geofence GPS.
 Fuga PII / enumerazione codici corti: risolto limitando il codice a 5 caratteri alla sola cassa autenticata e usando card_secret_token ad alta entropia per il cliente.
 Hardcoding credenziali/numeri e fragilità localStorage: risolti spostando autenticazione su Supabase Auth + MFA, token staff revocabili su DB e configurazioni su venue_modules / venues.
-Inconsistenza schema ER / RLS: risolta con elenco esatto e verificato di 27 tabelle 1:1.
+Inconsistenza schema ER / RLS: risolta con elenco esatto e verificato di 28 tabelle 1:1.
 Mescolamento preventivi dentro appuntamenti: risolto con quote_requests dedicata.
 4. Criticità ancora aperte (da monitorare prima dell'implementazione)
 Gestione recupero tessera da nuovo smartphone: se il cliente perde il browser/dispositivo su cui era salvato card_secret_token e non ha lasciato email in fase di iscrizione, il recupero può avvenire solo in cassa tramite l'operatore (scelta intenzionale per evitare enumerazione via telefono/nome da API pubbliche).
@@ -441,14 +441,224 @@ Statistiche Recensioni: confermi di tracciare solo i click sul pulsante di recen
 Gestione AI Copilot su piano Completo + AI: preferisci integrare in Fase 4 una chiave server-side configurabile a consumo con tetto mensile per locale (es. 300 messaggi/mese inclusi nei 29,90 €), oppure lasciare inizialmente un interruttore per-locale controllato da Superadmin?
 Stack Frontend: confermi React + TypeScript + Vite (SPA) su Vercel (massima leggerezza, compatibilità PWA offline-ready e zero costi SSR) rispetto a Next.js?
 6. Piano di sviluppo aggiornato per fasi
-Fase 0 — Fondamenta Database, Auth, MFA & RLS (27 tabelle): setup progetto Supabase 2.0 separato, DDL, indici, trigger anti-escalation, policy RLS su tutte le 27 tabelle, test automatizzati isolamento tenant/agenzia.
+Fase 0 — Fondamenta Database, Auth, MFA & RLS (28 tabelle): setup progetto Supabase 2.0 separato, DDL, indici, trigger anti-escalation, policy RLS su tutte le 28 tabelle, test automatizzati isolamento tenant/agenzia.
 Fase 1 — Motore Moduli, Temi White-Label & Abbonamenti Manual-First: Module Engine, preset settoriali, branding Blu/Smeraldo + override White-Label, console Superadmin (MFA) e Agency Admin, ciclo trial 15gg/30gg e subscription_events.
 Fase 2 — Core Business & Customer (Fedeltà, Cassa, Recensioni Neutrali, Gift Card): cassa 5 caratteri, tessera card_secret_token, pairing staff_devices, QR locale/locandine A4-A5, recensioni neutrali + feedback privati, gift card.
 Fase 3 — Sala, Prenotazioni, Preventivi & Engagement: Radar Live (GPS OR signed QR), lista d'attesa live, agenda .ics, preventivi 3-step, asporto WhatsApp 0%, ruota server-RNG, offerte lampo, sondaggi, widget iframe.
 Fase 4 — Moduli Opzionali, PWA, GDPR & Hardening: AI Copilot opzionale, Web Push + ntfy + email opzionale, export GDPR JSON, test E2E completi e validazione piano di migrazione da 1.0.
 7. Criteri di accettazione per ogni fase
-Fase 0: tutte le 27 tabelle hanno RLS attiva; 100% dei test automatici cross-tenant, cross-agency, anti-escalation is_superadmin e blocco letture anon PII passano con esito verde.
+Fase 0: tutte le 28 tabelle hanno RLS attiva; 100% dei test automatici cross-tenant, cross-agency, anti-escalation is_superadmin e blocco letture anon PII passano con esito verde.
 Fase 1: un Superadmin con MFA cambia piano in tempo reale con registrazione in subscription_events; un Agency Admin crea/gestisce solo i propri locali con branding White-Label e non vede alcun dato di altre agenzie; cambio modulo persistito esclusivamente su DB (venue_modules).
 Fase 2: iscrizione cliente rilascia card_secret_token e codice 5 caratteri; lookup anonimo con solo codice 5 caratteri fallisce; cassiere autenticato (Owner o Staff device valido) convalida +1 Timbro e Riscatta Premio; flusso recensioni mostra il link pubblico senza filtri per stelle; revoca dispositivo Staff blocca la chiamata successiva entro 1 secondo.
 Fase 3: chiamata tavolo riesce sia con GPS <= 80m sia con GPS negato + QR firmato valido, e fallisce con QR con qr_secret_version revocata; preventivi salvati solo in quote_requests e prenotazioni in bookings con .ics scaricabile; ruota rifiuta somma != 100% o spicchi < 10% ed esegue RNG solo su Edge Function; offerte lampo rispettano max_claims sotto test concorrente.
 Fase 4: app installabile come PWA; export GDPR produce JSON completo e registra voce in audit_logs; assenza totale di segreti/numeri hardcoded verificata via scan automatico sul bundle compilato; superamento della suite completa di test di sicurezza e regressione prima del cutover.
+
+
+DOCUMENTO L — REVISIONE INTEGRATIVA VINCOLANTE: ABBONAMENTI, RLS, RADAR, INTEGRITÀ E CONSENSI
+Versione integrativa della specifica. Le regole di questo documento L prevalgono su ogni formulazione precedente incompatibile nei Documenti A–K e nella Sezione Finale. Le funzionalità già inventariate nel Documento B restano preservate. La revisione è documentale: non autorizza né esegue modifiche a codice, database, Supabase, Vercel o migrazioni.
+
+L.1 — MODELLO COMMERCIALE E CICLO DI VITA DEGLI ABBONAMENTI
+
+L.1.1 Prodotti e prezzi distinti
+- Agenzia White Label: 79,00 €/mese, intestato all'agenzia e collegato esclusivamente a agencies.id (subscriptions.subject_type = 'agency', plan_code = 'agenzia_wl'). Copre l'accesso e le funzionalità del programma agenzia/white-label; non equivale automaticamente al pagamento dei piani software dei singoli locali.
+- Locale Standard / Essenziale: 14,90 €/mese, intestato al singolo locale (subject_type = 'venue', plan_code = 'essenziale').
+- Locale AI: 29,90 €/mese, intestato al singolo locale (subject_type = 'venue', plan_code = 'completo_ai').
+Il piano agenzia non può essere assegnato a un locale e i piani locale non possono essere assegnati a un'agenzia. Vincoli CHECK e validazioni server-side devono imporre questa corrispondenza.
+
+L.1.2 Indipendenza delle sottoscrizioni
+La sottoscrizione dell'agenzia e quella di ciascun locale sono entità distinte, con stato, data di attivazione, periodo corrente, scadenza, rinnovo, sospensione, cancellazione, note e storico eventi indipendenti. La scadenza o sospensione dell'abbonamento dell'agenzia non deve modificare automaticamente la scadenza o lo stato economico dei singoli locali; può invece sospendere le sole funzioni di gestione/branding agenzia che richiedono un'agenzia attiva. Analogamente, la scadenza del piano di un locale non deve sospendere l'abbonamento dell'agenzia né gli altri locali.
+Nessun rinnovo, addebito, upgrade o downgrade automatico è implicito nella relazione agency_id. In Fase 1 ogni attivazione, rinnovo, estensione, sospensione o cambio piano resta manuale, con registrazione append-only in subscription_events e comunicazione chiara al soggetto pagante. Webhook e addebiti automatici sono fuori ambito fino a una fase futura esplicitamente approvata.
+
+L.1.3 Proprietà, affiliazione e clienti diretti/agenzia
+venues.owner_user_id identifica il titolare del locale e non viene sostituito dall'agenzia. venues.agency_id indica esclusivamente l'agenzia a cui il locale è affiliato/assegnato per gestione e servizi White Label. L'affiliazione non trasferisce la proprietà del locale, i dati dei clienti o la titolarità del contratto locale.
+- Cliente diretto: venue senza agency_id (o con rapporto agenzia terminato); il locale è gestito e paga direttamente la propria sottoscrizione.
+- Cliente acquisito/gestito tramite agenzia: venue con agency_id valorizzato; l'agenzia può gestire solo quel locale nei limiti del ruolo delegato e dello stato del proprio abbonamento. Il locale mantiene un titolare e una sottoscrizione locale identificabile.
+L'agenzia non acquisisce accesso generalizzato a nomi, email, telefoni, storico fedeltà o altri dati personali dei clienti finali. Un eventuale accesso operativo eccezionale deve essere esplicito, limitato per ruolo e finalità, tracciato e conforme alle autorizzazioni del titolare.
+
+L.1.4 Un solo pagatore per la sottoscrizione del locale
+Ogni locale ha al massimo una sottoscrizione venue attiva o in trial, con un solo soggetto pagatore registrato. Il pagatore può essere il locale/titolare oppure, se previsto da un accordo commerciale esplicito, l'agenzia per conto del locale. La sottoscrizione da 79,00 € dell'agenzia resta distinta e non genera da sola un secondo addebito locale; l'eventuale piano locale pagato dall'agenzia è sempre una singola sottoscrizione venue con payer valorizzato sull'agenzia, non una seconda sottoscrizione parallela.
+Prima di attivare o trasferire il pagatore, il sistema deve mostrare piano, importo, periodicità, beneficiario del servizio e soggetto che paga. È vietato creare due sottoscrizioni fatturabili per lo stesso locale o addebitare contemporaneamente titolare e agenzia per il medesimo periodo/piano. In assenza di un accordo di pagamento per conto del locale, il sistema non deve presumere che il canone agenzia includa i piani dei locali.
+
+L.1.5 Estensione minima dello schema subscriptions
+Mantenere una sola riga per agency e una sola riga per venue (vincoli UNIQUE già previsti) e aggiungere:
+- billing_payer_type text NOT NULL CHECK IN ('agency','venue');
+- billing_payer_agency_id uuid NULL REFERENCES agencies(id);
+- billing_payer_user_id uuid NULL REFERENCES profiles(id);
+- billing_model text NOT NULL CHECK IN ('direct','agency_paid');
+- billing_reference text NULL, per riferimento amministrativo non sensibile.
+Vincoli: per subject_type='agency', plan_code='agenzia_wl', billing_payer_type='agency', billing_payer_agency_id=agency_id e billing_model='direct'; per subject_type='venue', plan_code IN ('essenziale','completo_ai'), esattamente un pagatore coerente con billing_model. Se billing_model='direct', billing_payer_type='venue' e billing_payer_agency_id IS NULL; se billing_model='agency_paid', billing_payer_type='agency' e billing_payer_agency_id deve coincidere con venues.agency_id. Il controllo della corrispondenza con venues deve essere applicato da trigger/constraint trigger e ripetuto nella Edge Function. Non usare managed_by_agency_id come prova sufficiente del pagatore: è un riferimento gestionale, non contabile.
+La sottoscrizione agency e quella venue devono poter avere periodi diversi. I controlli di entitlement devono valutare il piano venue per i moduli del locale e il piano agency per le funzioni di gestione agenzia, senza sommare o confondere i due stati. Le modifiche a pagatore, piano, importo e periodo generano un subscription_event con attore, valori precedenti/nuovi e motivazione.
+
+L.2 — RLS, GRANT, VISTE/RPC E SICUREZZA DELLE EDGE FUNCTIONS
+
+L.2.1 Default deny e accesso alle tabelle
+RLS deve essere abilitata (e, dove compatibile con il modello operativo, FORCE ROW LEVEL SECURITY) su tutte le 28 tabelle. Nessuna tabella contenente dati tenant, dati personali, token, configurazioni riservate o dati economici deve avere SELECT/INSERT/UPDATE/DELETE indiscriminati per anon o authenticated. Le policy sono default-deny: ogni operazione non espressamente concessa è negata. RLS non sostituisce i GRANT SQL: i privilegi di tabella/colonna devono essere minimi e coerenti con le policy.
+Revocare i GRANT anon/authenticated non necessari sulle tabelle base. In particolare non concedere accesso anon diretto a venues, agencies, venue_modules, customers, subscriptions, subscription_events, loyalty_transactions, private_feedbacks, table_calls, waitlist_entries, bookings, quote_requests, whatsapp_orders, staff_devices, audit_logs o alle tabelle che contengono token/hash. Le policy pubbliche eventualmente già menzionate nei Documenti D/E per platform_settings, flash_offers, surveys e venue_tables non autorizzano SELECT generalizzato sulle tabelle base.
+
+L.2.2 Superficie pubblica strettamente limitata
+I dati necessari a pagine pubbliche devono essere restituiti esclusivamente tramite RPC/Edge Function dedicate o viste sicure con elenco esplicito di colonne. Esporre solo i campi indispensabili: ad esempio branding pubblico, nome e slug del locale, moduli pubblici attivi, offerte attive, domanda/opzioni di un sondaggio e label/zone di tavoli attivi. Non restituire email, telefono, ntfy_topic, note interne, token, hash, qr_secret_version, dati di fatturazione, configurazioni private o PII non necessarie.
+Le RPC esposte ad anon devono:
+- avere parametri tipizzati e validati, output con schema/colonne esplicite e nessun SELECT *;
+- usare SECURITY DEFINER solo quando necessario, con SET search_path fisso e ristretto, qualificazione esplicita degli oggetti, controllo dei parametri e nessuna possibilità di SQL dinamico non validato;
+- eseguire verifiche di stato, slug, venue_id, modulo attivo e limiti di richiesta; non fidarsi di venue_id, role, customer_id o agency_id dichiarati dal client;
+- avere EXECUTE revocato a PUBLIC e concesso soltanto ai ruoli strettamente necessari.
+Le viste devono dichiarare esplicitamente le colonne, evitare campi sensibili e documentare il ruolo proprietario e il comportamento RLS (incluso security_invoker ove applicabile). Non usare una vista come scorciatoia per aggirare RLS.
+
+L.2.3 Autorizzazione server-side e Edge Functions
+Ogni Edge Function deve verificare prima dell'operazione:
+1) identità della sessione e validità JWT quando richiesta;
+2) ruolo effettivo ottenuto da DB, non da claim modificabili dal client;
+3) appartenenza e competenza sul venue_id/agency_id richiesto;
+4) proprietà e coerenza di tutti i record correlati;
+5) stato della sottoscrizione pertinente e permesso sul modulo, quando l'operazione è premium;
+6) validità, scadenza, revoca, audience e scope di token/dispositivi;
+7) schema, limiti, rate limit e idempotenza dell'operazione.
+Per flussi pubblici anonimi si accettano solo le azioni esplicitamente previste, con token opachi e limitati; non si concede accesso generale al DB. Il service_role può essere usato esclusivamente lato server, mai nel browser, e non deve trasformare dati client non verificati in operazioni privilegiate. Registrare gli eventi sensibili in audit_logs senza includere token o PII non necessarie.
+
+L.2.4 Confini dei ruoli
+- Superadmin: accesso globale solo con Auth reale e MFA aal2; ogni azione amministrativa è auditata.
+- Agency Owner/Admin: accesso solo alle agenzie di appartenenza e ai venue assegnati a quella agency_id; può gestire branding e impostazioni delegate, ma non leggere per default i dati personali dei clienti finali né accedere a locali indipendenti o di altre agenzie.
+- Venue Owner: accesso ai dati del proprio locale.
+- Venue Manager: accesso operativo al proprio locale senza trasferimento della proprietà, cancellazione del locale o gestione del pagatore/contratto salvo delega esplicita.
+- Staff device: scope limitato a cash/floor/full_staff, venue_id vincolato e token revocabile; nessun accesso diretto generalizzato alle tabelle.
+- Customer: accesso esclusivamente ai propri dati tramite sessione autenticata o token personale validato server-side; nessuna enumerazione o lettura di altri clienti.
+- Public anon: solo bootstrap e azioni pubbliche minime autorizzate; nessuna lettura diretta di tabelle con PII o dati tenant riservati.
+Per le agenzie, la funzione is_venue_manager_or_owner non deve interpretare la sola appartenenza a un'agenzia come accesso a tutti i campi del locale: distinguere permesso gestionale, dati operativi e dati personali, e verificare agency_id corrente e stato della relazione. Le policy di agency devono includere sempre il controllo che il venue richiesto abbia agency_id uguale all'agenzia dell'utente.
+
+L.3 — RADAR LIVE: GPS, QR E VERIFICA ANTI-ABUSO
+
+L.3.1 Regola funzionale
+Il raggio GPS predefinito è 80 metri (venues.gps_radius_meters DEFAULT 80). Quando il browser fornisce una posizione disponibile e sufficientemente accurata, il server verifica la distanza con Haversine rispetto alle coordinate del locale. La soglia di accuratezza massima accettata deve essere configurabile e validata lato server; una coordinata con accuracy insufficiente, assente o non disponibile è considerata non verificabile, non una prova di distanza.
+Se GPS è negato, assente, non supportato o impreciso, il cliente che si trova nel locale deve poter usare il QR del tavolo come percorso alternativo senza essere bloccato. Una posizione GPS valida entro 80 metri è sufficiente secondo la modalità configurata. Un QR tavolo valido può costituire il percorso alternativo anche quando GPS non è disponibile; l'eventuale combinazione GPS+QR può essere registrata come verifica doppia.
+La modalità predefinita resta hybrid_gps_or_qr. gps_required è una scelta esplicita del titolare e non deve essere attivata automaticamente. qr_only è una modalità esplicita del titolare.
+
+L.3.2 Il QR identifica il tavolo, non prova da solo presenza o autorizzazione
+Il QR contiene un identificatore non prevedibile o un riferimento opaco al tavolo e una prova crittografica verificabile server-side; non deve esporre qr_secret_version, segreti HMAC o dati interni. La firma deve essere verificata lato server e legata almeno a venue_id, table_id, versione, audience e periodo di validità.
+Un QR stampato può essere fotografato o condiviso: il suo possesso, da solo, non dimostra in modo assoluto che la persona sia fisicamente al tavolo, né che sia autorizzata a compiere operazioni sensibili. Per ridurre il replay, la scansione deve avviare un handshake che rilascia un token di sessione breve, vincolato al tavolo e alla specifica azione, con nonce monouso/consumo atomico. Il server registra e rifiuta nonce già utilizzati. Applicare scadenza, revoca/rotazione della versione QR, rate limiting per venue/table/session/IP con soglie adattive, cooldown per tipo chiamata e protezione anti-brute-force.
+Le sole chiamate di servizio a basso impatto possono essere consentite con QR valido e token breve. Azioni sensibili (pagamento, accesso a dati personali, modifiche account o operazioni economiche) richiedono autenticazione o conferma aggiuntiva e non sono autorizzate dal solo QR. Per scenari che richiedono prova più forte della presenza, prevedere codice temporaneo mostrato nel locale o conferma del personale.
+La funzione public-table-call deve validare table_id e venue_id come coppia coerente, tavolo attivo, firma, scadenza, versione corrente, nonce, call_type ammesso, rate limit e cooldown prima dell'INSERT. Salvare verification_method e distance_meters solo quando realmente disponibili; non simulare una verifica GPS se il fallback QR è stato usato.
+
+L.4 — INTEGRITÀ REFERENZIALE E ISOLAMENTO TRA LOCALI
+
+L.4.1 Vincolo generale
+Per ogni tabella figlia che contiene venue_id e un riferimento a un record padre anch'esso tenant-scoped, il database deve garantire che entrambi appartengano allo stesso locale. Non basta verificare che entrambe le FK esistano separatamente. Preferire FK composite (id, venue_id) verso UNIQUE (id, venue_id) sul padre; integrare con trigger/constraint trigger quando la relazione o il modello non consente una FK composita. La stessa regola vale per agency_id e per le relazioni che collegano record di agenzie differenti.
+Ogni Edge Function deve ripetere i controlli di coerenza prima di scrivere. Le verifiche non devono dipendere dal solo client o da una SELECT preliminare soggetta a race condition: usare vincoli DB e transazioni atomiche.
+
+L.4.2 Relazioni da correggere esplicitamente
+- table_calls: UNIQUE (venue_tables.id, venue_tables.venue_id) e FK composta (table_id, venue_id) -> venue_tables(id, venue_id). Un table_id appartenente al venue B non può essere usato in un record del venue A.
+- loyalty_transactions: UNIQUE (customers.id, customers.venue_id) e FK composta (customer_id, venue_id) -> customers(id, venue_id). Il cliente e la transazione devono appartenere allo stesso locale.
+- survey_votes: UNIQUE (surveys.id, surveys.venue_id) e FK composta (survey_id, venue_id) -> surveys(id, venue_id). Il voto deve riferirsi a un sondaggio dello stesso locale.
+- wheel_spins: quando customer_id non è NULL, verificare con FK composta o constraint trigger che customers.id/venue_id corrispondano; mantenere il caso customer_id NULL per sessioni anonime.
+- venue_members, staff_devices, venue_modules, venue_tables, customers, gift_cards, flash_offers, surveys, review_events, private_feedbacks, waitlist_entries, bookings, quote_requests e whatsapp_orders: mantenere FK verso venues e applicare i vincoli compositi per ogni ulteriore riferimento tenant-scoped introdotto.
+- subscription_events: il subscription_id deve essere l'unica relazione proprietaria dell'evento; le autorizzazioni si ereditano dalla sottoscrizione padre e non da agency_id/venue_id forniti dal client.
+- agency_members e relazioni agenzia: ogni modifica a venues.agency_id e subscriptions.billing_payer_agency_id deve verificare l'appartenenza e la coerenza della stessa agency; vietare riferimenti a un'agenzia non competente.
+Aggiungere indici alle colonne FK composite e definire comportamento ON DELETE coerente, senza cancellazioni a cascata che eliminino lo storico contabile o di audit necessario. Le operazioni economiche e i log immutabili devono essere conservati secondo una retention definita.
+
+L.4.3 Test di integrità obbligatori
+Tentare INSERT/UPDATE di table_calls con venue_id A e table_id B: deve fallire a livello DB. Ripetere per loyalty_transactions con customer_id di B, survey_votes con survey_id di B e wheel_spins con customer_id di B. Eseguire anche test su ogni altra relazione tenant-scoped. Tentare UPDATE del venue_id di un record figlio senza aggiornare coerentemente il padre: deve fallire. Testare concorrenza, transazioni atomiche, eliminazione/archiviazione e cambi di agency_id. I test devono essere eseguiti sia con ruoli utente sia attraverso Edge Functions.
+
+L.5 — PRIVACY, INFORMATIVA E CONSENSI GRANULARI
+
+L.5.1 Distinzioni obbligatorie
+Non usare il termine consenso come sinonimo di presa visione dell'informativa. Separare:
+- presa visione/fornitura dell'informativa privacy, documentata come acknowledgement e non trasformata automaticamente in consenso;
+- consenso per una specifica finalità, solo quando tale base giuridica è richiesta e applicabile;
+- marketing e comunicazioni promozionali, facoltativi e separati dalle funzioni core;
+- feedback privato al locale, facoltativo, distinto dall'invio della recensione pubblica;
+- apertura del link a una piattaforma pubblica di recensioni, neutrale e non condizionata da stelle o da feedback privato.
+Il marketing non può essere preselezionato né requisito per tessera, prenotazione, chiamata tavolo o altre funzioni essenziali. Il rifiuto o la revoca del marketing non deve disabilitare le funzioni core. La richiesta di recensione pubblica deve restare accessibile a tutti, senza review gating, premi condizionati o instradamento in base alla soddisfazione.
+
+L.5.2 Tabella #28 consent_records
+Aggiungere la tabella #28:
+- id uuid PK DEFAULT gen_random_uuid();
+- venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE;
+- customer_id uuid NULL;
+- subject_type text NOT NULL CHECK IN ('customer','visitor','staff','venue_contact');
+- purpose text NOT NULL CHECK IN ('privacy_notice_acknowledgement','marketing','private_feedback','birthday_marketing','other_specific');
+- event_type text NOT NULL CHECK IN ('acknowledged','granted','withdrawn','denied');
+- policy_version text NOT NULL;
+- notice_or_text_hash text NULL;
+- captured_at timestamptz NOT NULL DEFAULT now();
+- revoked_at timestamptz NULL;
+- capture_method text NOT NULL CHECK IN ('web_form','customer_card','business_dashboard','staff_assisted','other');
+- source_context text NULL;
+- evidence_json jsonb NOT NULL DEFAULT '{}'::jsonb.
+Aggiungere FK composita (customer_id, venue_id) -> customers(id, venue_id) quando customer_id non è NULL, con UNIQUE (customers.id, customers.venue_id) sul padre. Gli eventi sono append-only: una revoca inserisce un nuovo evento withdrawn e non sovrascrive o cancella la prova originaria. Conservare solo evidenze pertinenti e minimizzate; non registrare IP o fingerprint in chiaro senza necessità documentata. Indici su (venue_id, customer_id, purpose, captured_at DESC) e sui campi di consultazione necessari.
+RLS: nessun accesso anonimo diretto; cliente vede solo le proprie evidenze tramite RPC autenticata/token personale; titolare/manager vede le evidenze del proprio locale nei limiti della finalità; agency admin non accede per default; INSERT tramite Edge Function validata; UPDATE/DELETE negati, salvo procedure di retention/cancellazione legalmente dovute e auditabili. L'inserimento della revoca è consentito tramite flusso autenticato o token adeguato.
+
+L.5.3 Migrazione dei campi legacy e comportamento UI
+customers.marketing_consent e customers.privacy_accepted_at sono campi legacy/derivati e non costituiscono da soli prova sufficiente. Dopo migrazione, il valore effettivo del marketing deriva dall'ultimo evento valido per purpose='marketing'; la revoca deve prevalere sui grant precedenti. Non interpretare privacy_accepted_at come consenso marketing. La UI deve mostrare informativa e finalità separatamente, con checkbox non preselezionata per marketing e testo/versione registrati al momento dell'azione.
+Per private_feedbacks, la UI presenta un'azione facoltativa separata, registra la versione dell'informativa e l'evento di consenso/accettazione specifico previsto dal modello; la mancata compilazione non deve impedire di aprire il link pubblico di recensione. Per il link pubblico non chiedere consenso marketing né subordinare il redirect al feedback privato. Definire con il titolare del trattamento e il consulente privacy la base giuridica, i testi, i tempi di conservazione e le informative effettivamente applicabili prima del rilascio; questo documento non sostituisce una valutazione legale.
+
+L.6 — ALLINEAMENTO DELLO SCHEMA, DELLE POLICY E DELLE FASI
+
+L.6.1 Conteggio e inventario
+Lo schema aggiornato comprende 28 tabelle: le 27 esistenti più #28 consent_records. Diagramma ER, elenco numerato, indici, vincoli, matrice RLS, cartelle/migrazioni, test e documenti riepilogativi devono essere riallineati allo stesso conteggio. Le relazioni composite descritte in L.4 fanno parte dello schema obbligatorio. Non creare tabelle duplicate per lo stesso concetto e non rimuovere moduli esistenti.
+
+L.6.2 Integrazioni alla matrice RLS del Documento E
+Aggiungere consent_records secondo L.5.2. Rivedere inoltre le policy esistenti in modo che:
+- ogni SELECT anon diretto sulle tabelle base sia rimosso, anche quando una policy di riga filtra record attivi;
+- le letture pubbliche avvengano solo tramite RPC/Edge o viste sicure con campi espliciti;
+- ogni policy agency verifichi agency_id effettivamente associato al venue e ruolo dell'utente;
+- ogni policy customer limiti il risultato al customer_id autenticato o al token personale verificato dal server;
+- INSERT/UPDATE/DELETE di dati sensibili siano concessi solo al ruolo necessario o a RPC/Edge autorizzate;
+- subscription_events, loyalty_transactions, consent_records e audit_logs siano append-only per i ruoli applicativi;
+- le policy sulle tabelle figlie rispettino le FK composite e non consentano di spostare record tra tenant.
+Per public bootstrap, offerte, sondaggi, tavoli e recensioni usare endpoint con output ridotto. La matrice dei permessi del Documento D deve essere aggiornata coerentemente: Agency Admin non ha lettura automatica dei dati personali dei clienti; Public Anon non ha R su tabelle base.
+
+L.6.3 Integrazioni alle Edge Functions
+Aggiornare admin-subscription-action per imporre subject_type/plan_code corretti, un solo pagatore per venue, autorizzazione sul rapporto agency-venue, indipendenza dei periodi e audit completo. Aggiornare public-table-call per handshake QR, token breve, nonce monouso, accuratezza GPS e rate limit. Aggiornare public-review-action per registrare separatamente il click pubblico e l'eventuale feedback, senza gating. Aggiornare public-loyalty-register e public-engagement per registrare acknowledgement/consensi per finalità specifiche e non richiedere marketing per il servizio core. Tutte le Edge Functions devono applicare i controlli L.2 e L.4.
+
+L.6.4 Roadmap aggiornata
+- Fase 0: migrazioni 28 tabelle; FK composite e constraint trigger; RLS default-deny e GRANT minimi; RPC pubbliche ridotte; test cross-tenant/cross-agency; tabella consensi e policy append-only; controlli dei piani e pagatori.
+- Fase 1: ciclo manual-first con canone agenzia e canoni locali separati; UI trasparente sul pagatore; nessun rinnovo/addebito implicito; audit di ogni cambio.
+- Fase 2: onboarding con informativa e consensi granulari; marketing facoltativo; feedback privato separato; nessun review gating.
+- Fase 3: Radar Live default 80m con GPS accurato e QR fallback firmato, handshake breve e anti-replay; test indoor e test QR fotografato/riutilizzato.
+- Fase 4: audit indipendente RLS/API, test di abuso, verifica retention/consensi, test E2E e regressione di tutti i moduli esistenti.
+Le fasi non autorizzano l'implementazione o la pubblicazione di codice: sono solo pianificazione documentale.
+
+L.7 — NUOVI TEST OBBLIGATORI E CRITERI DI ACCETTAZIONE
+
+Abbonamenti e fatturazione:
+- Un'agenzia con piano 79 €/mese e un locale con piano 14,90 €/mese risultano due sottoscrizioni distinte, con periodi e stati indipendenti.
+- Un locale AI costa 29,90 €/mese e non può ricevere plan_code='agenzia_wl'; un'agenzia non può ricevere plan_code='essenziale' o 'completo_ai'.
+- Scadenza/sospensione agenzia non modifica automaticamente subscription del locale; scadenza/sospensione locale non modifica subscription agency o altri locali.
+- Un locale con billing_model='agency_paid' ha un solo pagatore agenzia competente e nessuna seconda sottoscrizione diretta; passaggio direct/agency_paid è auditato e non genera addebiti retroattivi impliciti.
+- Un locale diretto non può essere gestito o fatturato da un'agenzia non associata; un'agenzia non può modificare il pagatore di un locale indipendente.
+
+RLS, API e ruoli:
+- anon/authenticated non leggono direttamente tabelle base non autorizzate via REST/PostgREST; RPC pubbliche restituiscono solo campi allowlist.
+- Venue A non può leggere/modificare record di Venue B; Agency A non può accedere a Venue B o a un venue indipendente; test ripetuti su SELECT/INSERT/UPDATE/DELETE e RPC.
+- Agency Admin non ottiene PII clienti attraverso query, export o Edge Function, salvo delega esplicita e verificata.
+- JWT mancante/scaduto, ruolo falsificato, venue_id alterato, token revocato o scope errato producono 401/403 senza side effect.
+- service_role e segreti non sono presenti nel bundle client.
+
+Integrità:
+- table_calls (venue A, table_id B), loyalty_transactions (venue A, customer B), survey_votes (venue A, survey B) e wheel_spins con customer di altro venue falliscono a livello DB.
+- Ogni tabella figlia tenant-scoped ha test equivalente; nessuna scrittura può creare riferimenti incrociati anche con richieste concorrenti.
+- Modifica di agency_id o billing_payer_agency_id incoerente viene rifiutata e auditata.
+
+Radar:
+- GPS entro 80m e con accuratezza accettabile consente la chiamata secondo la modalità configurata.
+- GPS negato/non disponibile/impreciso + QR valido e handshake completato consente la chiamata in hybrid_gps_or_qr.
+- GPS fuori raggio + QR valido può usare il percorso QR secondo la modalità hybrid; GPS fuori raggio senza QR valido fallisce.
+- QR scaduto, firma errata, versione revocata, nonce riutilizzato o token di sessione scaduto falliscono; il riuso restituisce errore e non crea duplicati.
+- Un QR non autorizza pagamento, accesso a PII o operazioni sensibili senza autenticazione/conferma aggiuntiva.
+- Rate limit e cooldown funzionano senza penalizzare indiscriminatamente utenti diversi dietro lo stesso NAT/CGNAT.
+
+Consensi:
+- L'utente può usare le funzioni core senza concedere marketing.
+- Il rifiuto/revoca marketing aggiorna lo stato effettivo e non blocca tessera, prenotazioni, tavoli o funzioni essenziali.
+- Ogni grant/revoca conserva finalità, versione informativa/testo, data/ora e metodo; la revoca non sovrascrive l'evento originario.
+- Feedback privato è facoltativo e separato; la recensione pubblica rimane visibile a prescindere da stelle, consenso marketing o invio feedback.
+- Le API non consentono di leggere consensi di altri clienti o di altri venue.
+
+L.8 — DECISIONI APERTE DA CONFERMARE PRIMA DELL'IMPLEMENTAZIONE
+1. Definire contrattualmente se il canone agenzia da 79 €/mese copre solo le funzioni White Label oppure include anche un numero/insieme di licenze locali. Fino a decisione esplicita, la specifica assume che non includa automaticamente i piani dei locali.
+2. Definire se e in quali casi l'agenzia può pagare il piano locale per conto del cliente; il modello supporta l'opzione agency_paid, ma non la attiva automaticamente.
+3. Definire soglia numerica di accuratezza GPS, durata dei token QR temporanei, finestra nonce e soglie rate limit/cooldown per tipologia di chiamata, tramite configurazione e test prima del rilascio.
+4. Definire testi/versioni dell'informativa, finalità, basi giuridiche e retention con il titolare del trattamento e consulenza privacy; non sono inventati in questa specifica.
+5. Definire se un Agency Admin debba avere accesso operativo a specifiche informazioni non personali dei locali affiliati oltre a branding, configurazione e stato subscription; il default resta minimo privilegio.
+
+L.9 — RIEPILOGO DELLE CORREZIONI VINCOLANTI
+La revisione separa il contratto White Label dell'agenzia dai piani Standard/AI dei locali; assegna un solo pagatore per ogni sottoscrizione locale e rinnovi indipendenti; applica default-deny RLS e superfici pubbliche ridotte; rafforza Radar GPS/QR senza bloccare il fallback indoor; impone integrità referenziale tra record dello stesso tenant; introduce un registro granulare e append-only delle informative/consensi. Tutti i moduli Spotly già presenti restano nel perimetro, e la precedente correzione recensioni senza review gating resta invariata.
