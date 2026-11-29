@@ -1,0 +1,454 @@
+SPOTLY 2.0 — DOCUMENTO MASTER REVISIONATO (ARCHITETTURA, SICUREZZA E SPECIFICA TECNICA)
+0. ANALISI PRELIMINARE DELLE CONTRADDIZIONI E CONSEGUENZE ARCHITETTURALI
+Prima di riscrivere la specifica, l'audit della prima bozza rispetto ai requisiti correttivi e alla codebase reale di Spotly 1.0 ha evidenziato 6 contraddizioni bloccanti che sono state risolte integralmente in questa revisione:
+Contraddizione sul Sistema Recensioni (Review Gating residuo)
+Problema nella bozza precedente: nei documenti B, C e I era rimasta la logica di instradamento condizionato (4–5 stelle -> Google, 1–3 stelle -> canale privato / Scudo), inclusi campi come routed_to IN ('google_public', 'private_shield').
+Conseguenza e correzione: il review gating espone i locali a violazioni delle policy delle piattaforme di recensioni (Google) e a rischi normativi. È stato eliminato ovunque ogni filtro basato sul punteggio. Il flusso recensioni diventa neutrale per il 100% dei clienti, affiancato da un canale di feedback privato opzionale e indipendente, attivabile volontariamente dall'utente con informativa privacy esplicita, senza bloccare né nascondere il link alla recensione pubblica.
+Contraddizione tra Radar Live GPS (80m) e QR ai Tavoli
+Problema nella bozza precedente: la Edge Function POST /public-table-call imponeva il blocco lato server fuori dal raggio GPS di 80 metri.
+Conseguenza e correzione: all'interno di locali con muri spessi, seminterrati o permessi geolocalizzazione negati dal browser del cliente, il solo controllo GPS bloccherebbe clienti realmente seduti al tavolo. GPS e token QR firmato per singolo tavolo devono coesistere: il backend accetta la chiamata tavolo se la prova GPS entro raggio è valida oppure se è presente un table_qr_token firmato e non revocato associato al tavolo (venue_tables), protetto da rate limit, cooldown per tavolo e verifica anti-abuso configurabile.
+Contraddizione su Anti-Enumerazione Codici Fedeltà & Sicurezza Token
+Problema nella bozza precedente: il solo codice cliente a 5 caratteri o un recupero pubblico via codice esponeva potenzialmente a enumerazione (spazio combinatorio ridotto) o a fuga di PII se interrogato senza secondo fattore.
+Conseguenza e correzione: nessuna API pubblica anonima può restituire nome o dati del cliente a partire dal solo codice a 5 caratteri. Il codice a 5 caratteri è utilizzabile esclusivamente da sessioni autenticate Owner/Manager/Staff in cassa; il cliente accede alla propria tessera solo tramite card_secret_token ad alta entropia (salvato localmente lato client come hash SHA-256 lato DB) o link/QR firmato, con rate limiting stretto per IP/locale e test dedicati anti-enumerazione e cross-tenant.
+Contraddizione tra Abbonamenti Manual-First e Webhook Billing
+Problema nella bozza precedente: era previsto un endpoint billing-webhook attivo sin dalla fase iniziale.
+Conseguenza e correzione: per rispettare il vincolo zero costi obbligatori iniziali e l'operatività snella di Fase 1 (link di pagamento SumUp/esterni, trial 15 giorni o 30 giorni con referral B2B, estensioni e attivazioni gestite da Superadmin/Agenzia), la Fase 1 adotta un ciclo di vita manual-first tracciato in subscriptions e subscription_events. L'automazione via webhook (Stripe/SumUp API) è esplicitamente spostata in una fase futura opzionale.
+Contraddizione nella Persistenza Configurazioni (localStorage vs Database) & Fallback Impropri
+Problema nella bozza precedente / 1.0: in Spotly 1.0 moduli attivi, metadati negozio, preset e design venivano salvati anche in localStorage (spotly_modules_..., spotly_shop_meta_...) e i preventivi ricadevano dentro appuntamenti con prefisso PREVENTIVO:.
+Conseguenza e correzione: in Spotly 2.0 zero configurazioni di business risiedono solo in localStorage. Tutto vive in venues, venue_modules e venue_tables. Preventivi (quote_requests) e Prenotazioni (bookings) hanno tabelle, flussi ed endpoint distinti.
+Incoerenza sul Conteggio Tabelle tra Schema ER (Doc C) e Matrice RLS (Doc E)
+Problema nella bozza precedente: il conteggio dichiarato (21 tabelle) non corrispondeva in modo esatto a tutti gli archi del diagramma ER né includeva le tabelle necessarie a separare venue_tables, review_events e private_feedbacks.
+Conseguenza e correzione: lo schema consolidato conta esattamente 27 tabelle, numerate #1–#27 con corrispondenza 1:1 tra Diagramma ER (Doc C), elenco dettagliato (Doc C) e Matrice RLS (Doc E).
+DECISIONI TECNICHE CONSOLIDATE
+Stack & Costo Zero Iniziale: Frontend React + TypeScript + Vite (SPA modulare) su Vercel Free + Supabase Free (PostgreSQL, Auth, RLS, Storage, Edge Functions Deno) + GitHub Free. Nessun servizio a pagamento obbligatorio al lancio.
+Database Unico Multi-Tenant con Isolamento Forte: Un solo database Supabase con venue_id e agency_id su ogni entità tenant-scoped, RLS abilitata su tutte le 27 tabelle senza eccezioni, policy default-deny e funzioni helper SECURITY DEFINER con search_path bloccato.
+Separazione Spotly Business vs Spotly Customer: Unica codebase monorepo/modulare con entrypoint separati o route isolate (app.spotly... / /business, /c/:slug per Customer, /admin per Superadmin, /agency per White-Label) che condividono un unico motore centrale di moduli, temi e permessi.
+Identità Visiva Preservata: Palette primaria Spotly 1.0 (Blu #2563EB, Smeraldo #059669), 4 temi selezionabili (blu, smeraldo, bordeaux, nero), logo ufficiale e override White-Label per le agenzie partner (logo_url, primary_color, nome agenzia, banner e link pagamento custom).
+UX Adattiva per Settore: Nessuna barra con 16 tab statici. L'onboarding applica un sector_preset (Ristorazione/Bar, Parrucchiere/Estetica, Negozio/Retail, Palestra/Wellness, Studio/Servizi, Agenzia/Altro) che pre-attiva in venue_modules solo i moduli pertinenti, lasciando piena libertà di attivazione/disattivazione al titolare.
+Sicurezza Sessioni & Zero Segreti Client:
+Superadmin: solo tramite Supabase Auth reale + MFA (aal2) + flag profiles.is_superadmin protetto da trigger DB; rimozione totale di hash SHA-256 hardcoded nel frontend.
+Staff: pairing dispositivo tramite link/codice monouso generato dall'Owner, salvato come token_hash in staff_devices, che rilascia un token di sessione firmato a breve scadenza con scope limitato (cassa timbri, sala tavoli, lista d'attesa).
+Customer: tessera senza attrito tramite card_secret_token ad alta entropia (solo hash salvato in DB). Nessuna esposizione PII da codice a 5 caratteri in endpoint anonimi.
+Recensioni Neutrali + Feedback Privato Indipendente: Zero star-gating. Richiesta recensione pubblica uguale per tutti + box separato e facoltativo per feedback diretto al titolare con consenso esplicito.
+Radar Live GPS + QR Tavolo Firmati: Coesistenza obbligatoria tra controllo geofence (default 80m, configurabile) e table_qr_token firmato per tavolo (venue_tables) con anti-spam lato Edge Function.
+Abbonamenti Manual-First (Fase 1): Gestione trial (15gg / 30gg referral B2B), piani (Essenziale 14,90€, Completo + AI 29,90€, Agenzia White-Label 79,00€), link esterni/SumUp e cambio stato manuale con audit in subscription_events. Webhook automatici opzionali in fase successiva.
+Moduli Opzionali a Zero Costo:
+Notifiche: Web Push VAPID + audio/live Realtime in dashboard + ntfy opzionale configurabile dal locale + email transazionali opzionali tramite provider con fallback gratuito.
+AI Copilot: interfaccia astratta dietro Edge Function ai-copilot (contesto reale del locale caricato lato server dal DB, memoria conversazionale controllata, rate limit per piano; disattivabile senza impattare il core).
+DOCUMENTO A — ARCHITETTURA GENERALE
+1. Principi Architetturali
+Zero-Trust nel Browser: il frontend non è mai fonte di verità su piani attivi, ruoli, soglie punti, moduli abilitati o validazione distanza GPS. Tutte le mutazioni sensibili o anonime pubbliche passano da Edge Functions o RPC validate, mentre le letture/scritture autenticate di dashboard sono protette da RLS PostgreSQL.
+Unico Motore Centrale (Module Engine): ogni funzionalità del locale è descritta da una definizione tipizzata nel Core (module_key, requisiti piano, schema configurazione, componenti Business e Customer). L'attivazione di un modulo per un locale è determinata dall'intersezione tra:
+stato abbonamento (subscriptions.status + plan_code);
+record in venue_modules (is_enabled = true, config_json valido);
+permessi dell'utente/dispositivo.
+Isolamento Multi-Livello:
+Livello 1: Piattaforma (Superadmin) -> governo globale, approvazione/gestione agenzie, override piani, audit.
+Livello 2: Agenzia White-Label (agency_id) -> branding, sottoscrizione clienti propri, piani propri nei limiti di agenzia, nessun accesso ai dati privati di altre agenzie.
+Livello 3: Locale (venue_id) -> Owner, Manager, Staff (con scope limitato).
+Livello 4: Cliente Finale (customer_id) -> accesso esclusivo ai propri dati/tessera/prenotazioni del singolo locale.
+2. Diagramma dei Componenti
+Text
++-----------------------------------------------------------------------------------+
+|                                CLIENT LAYER (Vercel SPA)                          |
+|  +------------------------+  +------------------------+  +---------------------+  |
+|  | Spotly Business App    |  | Spotly Customer App    |  | Superadmin & Agency |  |
+|  | - Dashboard Adattiva   |  | - Tessera / Punti / QR |  | - Gestione Negozi   |  |
+|  | - Cassa 5-char / QR    |  | - Tavoli QR + GPS      |  | - Gestione Agenzie  |  |
+|  | - Agenda & Preventivi  |  | - Recensioni Neutrali  |  | - Piani & Trial     |  |
+|  | - Radar Live Sala      |  | - Ruota / Offerte /    |  | - Audit & Lead B2B  |  |
+|  | - AI Copilot (opz.)    |  |   Menu / Asporto       |  | - White-Label Theme |  |
+|  +-----------+------------+  +-----------+------------+  +----------+----------+  |
++--------------|---------------------------|--------------------------|-------------+
+               | HTTPS / JWT / RLS         | Public Edge / Anon       | Auth + MFA (aal2)
+               v                           v                          v
++-----------------------------------------------------------------------------------+
+|                          SUPABASE PLATFORM (Backend Unico)                        |
+|  +-----------------------------------------------------------------------------+  |
+|  | Supabase Auth (Email/OTP/OAuth + MFA aal2 per Superadmin)                   |  |
+|  +-----------------------------------------------------------------------------+  |
+|  | Edge Functions (Deno) — Boundary di Sicurezza & Logica Server-Side          |  |
+|  |  - public-loyalty-register / public-card-view (card_secret_token + rate-lim)|  |
+|  |  - public-table-call (verifica GPS Haversine OR table_qr_token firmato)     |  |
+|  |  - public-review-action (redirect neutrale + feedback privato separato)     |  |
+|  |  - public-engagement (wheel spin server-RNG, waitlist, bookings, quotes)    |  |
+|  |  - staff-device-auth (pairing monouso -> scoped JWT staff)                  |  |
+|  |  - counter-loyalty-action (cassa 5-char, riscatti, gift card)               |  |
+|  |  - admin-subscription-action (gestione manual-first piani/trial/estensioni) |  |
+|  |  - ai-copilot (contesto reale da DB, opzionale) / gdpr-export               |  |
+|  +------------------------------------+----------------------------------------+  |
+|                                       | Service Role controllato / User JWT       |
+|                                       v                                           |
+|  +-----------------------------------------------------------------------------+  |
+|  | PostgreSQL 15+ (27 Tabelle + Trigger Anti-Escalation + RLS Obbligatoria)   |  |
+|  | + Supabase Realtime (Radar Live Sala, Lista Attesa, Notifiche Dashboard)    |  |
+|  | + Supabase Storage (Loghi White-Label, Loghi Negozi — bucket con policy)    |  |
+|  +-----------------------------------------------------------------------------+  |
++-----------------------------------------------------------------------------------+
+               |                                          |
+               v (Opzionale, async, non bloccante)        v (Opzionale / Futuro)
+   +-----------------------+                  +----------------------------------+
+   | Notifiche Zero-Cost   |                  | Integrazioni Esterne Opzionali   |
+   | - Web Push VAPID      |                  | - Provider LLM (AI Copilot)      |
+   | - ntfy.sh (per venue) |                  | - Email Transazionali / Web3Forms|
+   | - WhatsApp Link 0% fee|                  | - Webhook Billing (Fase futura)  |
+   +-----------------------+                  +----------------------------------+
+DOCUMENTO B — INVENTARIO COMPLETO DELLE FUNZIONALITÀ (1.0 PRESERVATE + 2.0 CORRETTE)
+Tutte le funzionalità reali di Spotly 1.0 vengono preservate, ripulite dai debiti tecnici e riorganizzate sotto un unico motore modulare:
+#	Modulo / Area	Funzionalità in Spotly 2.0	Correzioni / Evoluzioni 2.0
+1	Tessera Fedeltà & Cassa	Iscrizione cliente senza password, codice personale 5 caratteri (esclusi 0/O/1/I), QR tessera SPOTLY-CARD, verifica immediata in cassa con +1 Timbro / +Punti / Riscatta Premio e reset rapido per il cliente successivo.	Cassa pulita (nessun telefono nella convalida timbri); vista cliente autenticata solo da card_secret_token ad alta entropia (no lettura PII pubblica tramite il solo codice a 5 caratteri).
+2	Recensioni Neutrali & Feedback Privato	Invito alla recensione pubblica (link Google del locale) + sezione separata e opzionale per inviare un messaggio/suggerimento diretto al titolare.	ELIMINATO ogni review gating. Nessuna pre-selezione per stelle (1–3 vs 4–5), nessuna condizione che blocchi o nasconda il link Google. Il feedback privato ha consenso privacy autonomo.
+3	Gift Card Digitali	Emissione, codice univoco, saldo iniziale e scalare, stato attivo/esaurito/scaduto, riscatto in cassa.	Codice Gift Card salvato come hash + ultime 4 cifre visibili; movimenti tracciati atomicamente in DB.
+4	Promo Compleanno	Raccolta giorno/mese nascita con consenso, bonus punti o messaggio/promo dedicata.	Regola configurata in venue_modules (compleanni), nessun calcolo solo client-side.
+5	Referral B2C ("Porta un Amico")	Codice invito cliente, assegnazione bonus al presentatore e al presentato al primo timbro o iscrizione valida.	Validazione anti-auto-referral lato server e tracciamento in loyalty_transactions.
+6	Referral B2B ("Porta un Locale")	Link ?ref_shop= in onboarding che estende il trial iniziale da 15 a 30 giorni per il nuovo locale.	Verifica referenza in venues.referred_by_venue_id e subscriptions.trial_days = 30 gestita lato server.
+7	Ruota della Fortuna	Da 2 a 8 spicchi configurabili, somma probabilità = 100%, probabilità minima per spicchio >= 10%, premi e cooldown.	Estrazione rigorosamente server-side (wheel-spin Edge Function) con validazione somma 100% in PostgreSQL/RPC; anti-replay per dispositivo/cliente.
+8	Offerte Lampo	Promozioni a tempo con scadenza e tetto massimo riscatti (max_claims).	Persistenza reale in flash_offers con decremento atomico in DB (niente race condition client).
+9	Sondaggi Rapidi	Sondaggio a 1 domanda con 3 opzioni e risultati aggregati in tempo reale.	Persistenza in surveys + survey_votes con dedup hash anti-voto multiplo.
+10	Configuratore Preventivi	Configuratore guidato a 3 step personalizzabile per settore + raccolta lead preventivi nella dashboard dedicata.	Separato completamente da bookings (eliminato il fallback PREVENTIVO: di 1.0): tabelle dedicate + configurazione in venue_modules.
+11	Prenotazioni Smart / Agenda	Prenotazione servizi o tavoli per fasce orarie, conferma cliente e download file .ics per calendario, cambio stato in dashboard e promemoria WhatsApp verso il numero del cliente (usando il numero del locale, mai numeri hardcoded dell'admin).	Notifiche su topic ntfy del locale + email opzionale al titolare; gestione token sicuro per annullamento cliente.
+12	Tavoli QR/NFC & Radar Live	Chiamata Cameriere / Richiesta Conto dal tavolo, monitor sala in tempo reale (Radar Live) con conferma presa in carico e chiusura.	Coesistenza GPS + QR Firmato: controllo distanza Haversine (default 80m, configurabile) oppure token QR firmato per singolo tavolo (venue_tables) con anti-spam/cooldown, così chi è seduto al tavolo senza GPS non resta mai bloccato.
+13	Lista d'Attesa Live	Ingresso in coda cliente, stima attesa, avanzamento posizione in tempo reale, notifica turno ("È il tuo momento") e chiusura/no-show.	Token ospite firmato per seguire la propria posizione senza esporre i nomi/telefoni degli altri clienti in coda.
+14	Menu Digitale & Link Esterni	Gestione URL menu digitale o catalogo linkato direttamente nella vista Customer.	Validazione stretta URL (https:// / http://, blocco schemi javascript: / data:).
+15	Ordini Asporto / Delivery WhatsApp (0% Commissioni)	Carrello leggero lato cliente, calcolo totale e invio ordine formattato verso il numero WhatsApp configurato dal titolare del locale.	Log opzionale in whatsapp_orders per statistiche locale; zero numeri hardcoded di amministratori nel codice.
+16	QR Code, Locandine A4/A5 & Card Social	Generazione locale in-browser di QR Code (senza dipendenze esterne fragili) + locandine stampabili A4/A5 e grafiche social pronte.	Libreria QR locale (qrcode) integrata nel bundle; QR tavoli includono firma del token tavolo.
+17	Widget Iframe (?widget=)	Embed leggeri per siti web esterni (es. prenotazioni, preventivi, feed fedeltà, stato coda).	Modalità embed dedicata con CSP frame-ancestors controllata e zero esposizione sessioni dashboard.
+18	Team & Modalità Staff	Accesso rapido operatore sala/cassa senza condividere le credenziali dell'Owner.	Rimossa derivazione token deterministica dal client: staff_devices con pairing monouso, hash token in DB, PIN opzionale, revoca istantanea.
+19	Notifiche Multi-Canale	Alert sonori e visivi in dashboard (Realtime), Web Push gratuite, ntfy per topic locale, email opzionale al titolare.	Tutto configurabile per singolo locale in venues / venue_modules; nessun segreto o email personale hardcoded.
+20	Copilota AI Conversazionale	Chat contestuale stile assistente con ultimi 10 messaggi in memoria, 3 prompt rapidi e contesto reale del locale (nome, settore, premio, clienti, soglia).	Contesto caricato lato server dal DB (non modificabile dal client), disponibile per piano completo_ai / agenzia_wl, disattivabile senza costi.
+21	Onboarding, Preset Settoriali & Tour	Setup guidato iniziale, scelta settore e applicazione automatica dei moduli consigliati + walkthrough rapido.	Stato persistito su venues e venue_modules (non solo in localStorage).
+22	Superadmin Console	Gestione globale locali, cambio piano in tempo reale, estensione/sospensione trial, gestione agenzie White-Label (creazione/eliminazione/branding), gestione lead partner.	Accesso protetto da Supabase Auth + MFA (aal2) + RLS; nessun hash admin nel bundle JS.
+23	Programma Agenzie White-Label	Pannello agenzia dedicato per gestire i propri locali affiliati, personalizzare logo, colore primario, nome agenzia, banner e link pagamento propri.	Isolamento stretto cross-agency garantito da RLS + test automatizzati.
+24	Piani, Abbonamenti, Backup GDPR & PWA	3 piani ufficiali (Essenziale 14,90 €/mese, Completo + AI 29,90 €/mese, Agenzia White-Label 79,00 €/mese), trial 15gg/30gg, export JSON completo GDPR, installazione PWA offline-ready.	Gestione manual-first abbonamenti in Fase 1 (subscriptions + subscription_events); audit su ogni export/cancellazione GDPR.
+DOCUMENTO C — SCHEMA DATABASE COMPLETO (27 TABELLE VERIFICATE 1:1)
+1. Diagramma ER (Entità e Relazioni Principali)
+Text
+[platform_settings]
+
+[profiles] (1)---< (N) [agency_members] (N) >---(1) [agencies]
+    |                                                   |
+    | (owner_user_id)                                   | (agency_id, ON DELETE SET NULL)
+    +---------------------> [venues] <------------------+
+                            |  |  |  |
+      +---------------------+  |  |  +------------------------------------------+
+      |                        |  |                                             |
+      v                        v  v                                             v
+[venue_members]        [venue_modules]                                  [subscriptions]
+[staff_devices]        [venue_tables] ---(1:N)---> [table_calls]              |
+[partner_leads]        [flash_offers]                                         v (1:N)
+[audit_logs]           [surveys] --------(1:N)---> [survey_votes]      [subscription_events]
+                       [bookings]
+                       [quote_requests]
+                       [whatsapp_orders]
+                       [waitlist_entries]
+                       [review_events]
+                       [private_feedbacks]
+                       [gift_cards]
+                       [customers] ----(1:N)----> [loyalty_transactions]
+                            |
+                            +----------(1:N)----> [wheel_spins]
+(Nota di coerenza: venues ha anche un'auto-relazione referred_by_venue_id -> venues(id) ON DELETE SET NULL; customers ha un'auto-relazione referred_by_customer_id -> customers(id) ON DELETE SET NULL; agencies.owner_user_id -> profiles(id).)
+2. Elenco Numerato Completo delle 27 Tabelle
+#1 platform_settings
+Colonne: key text PK, value_json jsonb NOT NULL, description text, updated_by uuid FK -> profiles(id) ON DELETE SET NULL, updated_at timestamptz NOT NULL DEFAULT now().
+Scopo: catalogo prezzi ufficiali, configurazione banner globali, feature flag globali (es. AI kill-switch).
+#2 profiles
+Colonne: id uuid PK FK -> auth.users(id) ON DELETE CASCADE, email text NOT NULL, full_name text, phone text, avatar_url text, locale text NOT NULL DEFAULT 'it' CHECK (locale IN ('it','en')), is_superadmin boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now().
+Vincoli: trigger BEFORE UPDATE che impedisce a utenti non-superadmin (o richieste non service-role) di modificare is_superadmin.
+#3 agencies
+Colonne: id uuid PK DEFAULT gen_random_uuid(), slug text NOT NULL UNIQUE, name text NOT NULL, owner_user_id uuid NOT NULL FK -> profiles(id) ON DELETE RESTRICT, logo_url text, primary_color text NOT NULL DEFAULT '#2563EB', secondary_color text NOT NULL DEFAULT '#059669', banner_text text, support_email text, payment_link_essenziale text, payment_link_completo_ai text, status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended','archived')), created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz.
+Indici: idx_agencies_owner su (owner_user_id), idx_agencies_status su (status) WHERE deleted_at IS NULL.
+#4 agency_members
+Colonne: id uuid PK DEFAULT gen_random_uuid(), agency_id uuid NOT NULL FK -> agencies(id) ON DELETE CASCADE, user_id uuid NOT NULL FK -> profiles(id) ON DELETE CASCADE, role text NOT NULL CHECK (role IN ('agency_owner','agency_admin')), created_at timestamptz NOT NULL DEFAULT now().
+Vincoli & Indici: UNIQUE (agency_id, user_id), idx_agency_members_user su (user_id).
+#5 venues
+Colonne: id uuid PK DEFAULT gen_random_uuid(), legacy_1x_id text UNIQUE, agency_id uuid FK -> agencies(id) ON DELETE SET NULL, owner_user_id uuid NOT NULL FK -> profiles(id) ON DELETE RESTRICT, slug text NOT NULL UNIQUE, name text NOT NULL, sector_preset text NOT NULL DEFAULT 'ristorazione' CHECK (sector_preset IN ('ristorazione','beauty','retail','fitness','servizi','altro')), description text, address text, city text, lat numeric(9,6), lng numeric(9,6), gps_radius_meters integer NOT NULL DEFAULT 80 CHECK (gps_radius_meters BETWEEN 20 AND 500), gps_enforcement_mode text NOT NULL DEFAULT 'hybrid_gps_or_qr' CHECK (gps_enforcement_mode IN ('hybrid_gps_or_qr','qr_only','gps_required')), theme_key text NOT NULL DEFAULT 'blu' CHECK (theme_key IN ('blu','smeraldo','bordeaux','nero')), primary_color text NOT NULL DEFAULT '#2563EB', logo_url text, google_review_url text, whatsapp_number text, notification_email text, ntfy_topic text, menu_url text, loyalty_threshold integer NOT NULL DEFAULT 10 CHECK (loyalty_threshold BETWEEN 1 AND 100), loyalty_reward_label text NOT NULL DEFAULT 'Premio Fedeltà', card_design_config jsonb NOT NULL DEFAULT '{}'::jsonb, locale_default text NOT NULL DEFAULT 'it' CHECK (locale_default IN ('it','en')), referred_by_venue_id uuid FK -> venues(id) ON DELETE SET NULL, status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended','archived')), onboarding_completed boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz.
+Indici: idx_venues_agency su (agency_id), idx_venues_owner su (owner_user_id), idx_venues_slug_active su (slug) WHERE deleted_at IS NULL.
+#6 venue_members
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, user_id uuid NOT NULL FK -> profiles(id) ON DELETE CASCADE, role text NOT NULL CHECK (role IN ('owner','manager')), invited_by uuid FK -> profiles(id) ON DELETE SET NULL, created_at timestamptz NOT NULL DEFAULT now().
+Vincoli & Indici: UNIQUE (venue_id, user_id), idx_venue_members_user su (user_id).
+#7 staff_devices
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, label text NOT NULL, role_scope text NOT NULL CHECK (role_scope IN ('cashier','floor','full_staff')), pairing_code_hash text, pairing_expires_at timestamptz, token_hash text UNIQUE, pin_hash text, is_active boolean NOT NULL DEFAULT true, last_used_at timestamptz, created_by uuid NOT NULL FK -> profiles(id) ON DELETE RESTRICT, created_at timestamptz NOT NULL DEFAULT now(), revoked_at timestamptz.
+Indici: idx_staff_devices_venue_active su (venue_id) WHERE is_active = true AND revoked_at IS NULL.
+#8 venue_modules
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, module_key text NOT NULL CHECK (module_key IN ('loyalty','reviews','gift_cards','birthdays','referral','wheel','flash_offers','surveys','quotes','bookings','tables','waitlist','menu','whatsapp_orders','social_cards','ai_copilot')), is_enabled boolean NOT NULL DEFAULT false, display_order integer NOT NULL DEFAULT 0, config_json jsonb NOT NULL DEFAULT '{}'::jsonb, updated_by uuid FK -> profiles(id) ON DELETE SET NULL, updated_at timestamptz NOT NULL DEFAULT now().
+Vincoli: UNIQUE (venue_id, module_key).
+#9 subscriptions
+Colonne: id uuid PK DEFAULT gen_random_uuid(), subject_type text NOT NULL CHECK (subject_type IN ('venue','agency')), venue_id uuid UNIQUE FK -> venues(id) ON DELETE CASCADE, agency_id uuid UNIQUE FK -> agencies(id) ON DELETE CASCADE, plan_code text NOT NULL CHECK (plan_code IN ('essenziale','completo_ai','agenzia_wl')), price_eur_month numeric(8,2) NOT NULL CHECK (price_eur_month >= 0), status text NOT NULL CHECK (status IN ('trial','active','past_due','suspended','expired','cancelled')), trial_days integer NOT NULL DEFAULT 15 CHECK (trial_days IN (15,30)), trial_ends_at timestamptz, current_period_start timestamptz, current_period_end timestamptz, external_payment_url text, manual_billing_note text, managed_by_agency_id uuid FK -> agencies(id) ON DELETE SET NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now().
+Vincoli CHECK: (subject_type = 'venue' AND venue_id IS NOT NULL AND agency_id IS NULL) OR (subject_type = 'agency' AND agency_id IS NOT NULL AND venue_id IS NULL).
+#10 subscription_events
+Colonne: id uuid PK DEFAULT gen_random_uuid(), subscription_id uuid NOT NULL FK -> subscriptions(id) ON DELETE CASCADE, actor_user_id uuid FK -> profiles(id) ON DELETE SET NULL, event_type text NOT NULL CHECK (event_type IN ('trial_started','trial_extended','plan_changed','activated_manual','marked_past_due','suspended','reactivated','expired','cancelled','note_added')), previous_status text, new_status text, previous_plan text, new_plan text, note text, metadata jsonb NOT NULL DEFAULT '{}'::jsonb, created_at timestamptz NOT NULL DEFAULT now().
+Indici: idx_sub_events_sub_created su (subscription_id, created_at DESC).
+#11 partner_leads
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid FK -> venues(id) ON DELETE SET NULL, agency_id uuid FK -> agencies(id) ON DELETE SET NULL, lead_type text NOT NULL CHECK (lead_type IN ('agency_plan','website_request','support','general_info')), contact_name text NOT NULL, contact_channel text NOT NULL, message text NOT NULL, status text NOT NULL DEFAULT 'new' CHECK (status IN ('new','contacted','converted','archived')), created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now().
+#12 customers
+Colonne: id uuid PK DEFAULT gen_random_uuid(), legacy_1x_id text, venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, auth_user_id uuid FK -> profiles(id) ON DELETE SET NULL, display_name text NOT NULL, email text, phone text, birth_month_day text CHECK (birth_month_day ~ '^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'), personal_code text NOT NULL CHECK (personal_code ~ '^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{5}$'), card_secret_hash text NOT NULL UNIQUE, stamps_count integer NOT NULL DEFAULT 0 CHECK (stamps_count >= 0), points_balance integer NOT NULL DEFAULT 0 CHECK (points_balance >= 0), lifetime_points integer NOT NULL DEFAULT 0 CHECK (lifetime_points >= 0), referral_code text NOT NULL, referred_by_customer_id uuid FK -> customers(id) ON DELETE SET NULL, marketing_consent boolean NOT NULL DEFAULT false, privacy_accepted_at timestamptz NOT NULL DEFAULT now(), created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), deleted_at timestamptz.
+Vincoli & Indici: UNIQUE (venue_id, personal_code), UNIQUE (venue_id, referral_code), UNIQUE (venue_id, legacy_1x_id), idx_customers_venue_created su (venue_id, created_at DESC).
+#13 loyalty_transactions
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, customer_id uuid NOT NULL FK -> customers(id) ON DELETE CASCADE, delta_stamps integer NOT NULL DEFAULT 0, delta_points integer NOT NULL DEFAULT 0, tx_type text NOT NULL CHECK (tx_type IN ('stamp_add','reward_redeem','birthday_bonus','referral_bonus','wheel_prize','manual_adjust')), actor_type text NOT NULL CHECK (actor_type IN ('owner','manager','staff_device','system_edge')), actor_user_id uuid FK -> profiles(id) ON DELETE SET NULL, staff_device_id uuid FK -> staff_devices(id) ON DELETE SET NULL, note text, created_at timestamptz NOT NULL DEFAULT now().
+Indici: idx_loyalty_tx_venue_customer su (venue_id, customer_id, created_at DESC).
+#14 gift_cards
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, code_hash text NOT NULL UNIQUE, code_last4 text NOT NULL CHECK (char_length(code_last4) = 4), recipient_name text NOT NULL, sender_name text, initial_amount_cents integer NOT NULL CHECK (initial_amount_cents > 0), remaining_amount_cents integer NOT NULL CHECK (remaining_amount_cents >= 0 AND remaining_amount_cents <= initial_amount_cents), currency text NOT NULL DEFAULT 'EUR', status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','redeemed','expired','cancelled')), expires_at timestamptz, issued_by_user_id uuid FK -> profiles(id) ON DELETE SET NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now().
+Indici: idx_gift_cards_venue_status su (venue_id, status).
+#15 flash_offers
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, title text NOT NULL, description text, discount_badge text NOT NULL, starts_at timestamptz NOT NULL, ends_at timestamptz NOT NULL CHECK (ends_at > starts_at), max_claims integer CHECK (max_claims IS NULL OR max_claims > 0), claims_count integer NOT NULL DEFAULT 0 CHECK (claims_count >= 0), is_active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now().
+Indici: idx_flash_offers_venue_active su (venue_id, is_active, ends_at).
+#16 surveys
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, question text NOT NULL, options_json jsonb NOT NULL CHECK (jsonb_typeof(options_json) = 'array' AND jsonb_array_length(options_json) = 3), is_active boolean NOT NULL DEFAULT true, starts_at timestamptz NOT NULL DEFAULT now(), ends_at timestamptz, created_at timestamptz NOT NULL DEFAULT now().
+#17 survey_votes
+Colonne: id uuid PK DEFAULT gen_random_uuid(), survey_id uuid NOT NULL FK -> surveys(id) ON DELETE CASCADE, venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, option_index smallint NOT NULL CHECK (option_index BETWEEN 0 AND 2), voter_hash text NOT NULL, created_at timestamptz NOT NULL DEFAULT now().
+Vincoli: UNIQUE (survey_id, voter_hash).
+#18 wheel_spins
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, customer_id uuid FK -> customers(id) ON DELETE SET NULL, session_hash text NOT NULL, prize_label text NOT NULL, claim_code_hash text NOT NULL, claim_code_last4 text NOT NULL, status text NOT NULL DEFAULT 'won' CHECK (status IN ('won','redeemed','expired')), expires_at timestamptz NOT NULL, redeemed_at timestamptz, created_at timestamptz NOT NULL DEFAULT now().
+Indici: idx_wheel_spins_venue_session su (venue_id, session_hash, created_at DESC).
+#19 review_events
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, event_type text NOT NULL CHECK (event_type IN ('page_view','public_link_click')), source_channel text NOT NULL DEFAULT 'qr_web' CHECK (source_channel IN ('qr_web','card_pass','table_qr','widget')), created_at timestamptz NOT NULL DEFAULT now().
+Nota architetturale: nessuna colonna rating o routed_to (zero review gating). Traccia solo metriche aggregate neutrali di utilizzo del link pubblico.
+#20 private_feedbacks
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, author_name text, contact_optional text, message text NOT NULL CHECK (char_length(trim(message)) BETWEEN 3 AND 2000), privacy_consent boolean NOT NULL CHECK (privacy_consent = true), status text NOT NULL DEFAULT 'unread' CHECK (status IN ('unread','read','archived')), created_at timestamptz NOT NULL DEFAULT now().
+Nota architetturale: canale opzionale e autonomo rispetto al link recensioni pubbliche.
+#21 venue_tables
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, table_code text NOT NULL, label text NOT NULL, zone text, qr_secret_version integer NOT NULL DEFAULT 1 CHECK (qr_secret_version >= 1), is_active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now().
+Vincoli: UNIQUE (venue_id, table_code).
+#22 table_calls
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, table_id uuid NOT NULL FK -> venue_tables(id) ON DELETE CASCADE, call_type text NOT NULL CHECK (call_type IN ('waiter','bill','water','custom')), note text, verification_method text NOT NULL CHECK (verification_method IN ('gps_verified','signed_qr_token','hybrid_gps_qr')), distance_meters integer, status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','acknowledged','resolved','expired')), handled_by_user_id uuid FK -> profiles(id) ON DELETE SET NULL, handled_by_device_id uuid FK -> staff_devices(id) ON DELETE SET NULL, created_at timestamptz NOT NULL DEFAULT now(), resolved_at timestamptz.
+Indici: idx_table_calls_venue_status su (venue_id, status, created_at DESC).
+#23 waitlist_entries
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, guest_name text NOT NULL, party_size integer NOT NULL CHECK (party_size BETWEEN 1 AND 50), guest_phone text, guest_token_hash text NOT NULL UNIQUE, position_number integer NOT NULL CHECK (position_number > 0), estimated_wait_min integer CHECK (estimated_wait_min >= 0), status text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting','notified','seated','cancelled','no_show')), created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now().
+Indici: idx_waitlist_venue_active su (venue_id, status, position_number).
+#24 bookings
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, service_name text NOT NULL, guest_name text NOT NULL, guest_contact text NOT NULL, party_size integer NOT NULL DEFAULT 1 CHECK (party_size BETWEEN 1 AND 100), booking_date date NOT NULL, booking_time time NOT NULL, duration_minutes integer NOT NULL DEFAULT 60 CHECK (duration_minutes BETWEEN 10 AND 480), notes text, status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed','cancelled','completed','no_show')), ics_uid text NOT NULL UNIQUE, manage_token_hash text NOT NULL UNIQUE, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now().
+Indici: idx_bookings_venue_date su (venue_id, booking_date, booking_time).
+#25 quote_requests
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, requester_name text NOT NULL, requester_contact text NOT NULL, step_selections_json jsonb NOT NULL, estimated_min_eur numeric(10,2), estimated_max_eur numeric(10,2), notes text, status text NOT NULL DEFAULT 'new' CHECK (status IN ('new','reviewed','sent','accepted','rejected')), created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now().
+Indici: idx_quote_requests_venue_status su (venue_id, status, created_at DESC).
+#26 whatsapp_orders
+Colonne: id uuid PK DEFAULT gen_random_uuid(), venue_id uuid NOT NULL FK -> venues(id) ON DELETE CASCADE, customer_name text NOT NULL, order_mode text NOT NULL CHECK (order_mode IN ('takeaway','delivery')), items_json jsonb NOT NULL, total_cents integer NOT NULL CHECK (total_cents >= 0), notes text, created_at timestamptz NOT NULL DEFAULT now().
+#27 audit_logs
+Colonne: id uuid PK DEFAULT gen_random_uuid(), actor_user_id uuid FK -> profiles(id) ON DELETE SET NULL, actor_role text NOT NULL, venue_id uuid FK -> venues(id) ON DELETE SET NULL, agency_id uuid FK -> agencies(id) ON DELETE SET NULL, action text NOT NULL, target_table text NOT NULL, target_id text, payload_diff jsonb NOT NULL DEFAULT '{}'::jsonb, ip_hash text, created_at timestamptz NOT NULL DEFAULT now().
+Indici: idx_audit_logs_created su (created_at DESC), idx_audit_logs_venue su (venue_id, created_at DESC).
+DOCUMENTO D — MATRICE RUOLI E PERMESSI
+Capacità / Risorsa	Superadmin (aal2)	Agency Admin	Business Owner	Business Manager	Staff (staff_device)	Customer (con card_secret_token)	Public Anon
+Config globale & piani (platform_settings)	R/W	R	R	R	-	-	R (solo catalogo pubblico)
+Creazione/Eliminazione Agenzie	R/W	-	-	-	-	-	-
+Branding & Locali propria Agenzia	R/W	R/W (solo propria)	-	-	-	-	R (solo branding pubblico)
+Gestione abbonamenti manual-first	R/W (tutti)	R/W (solo locali propria agenzia nei limiti)	R (proprio locale)	R (proprio locale)	-	-	-
+Config locale, moduli, preset, GPS, QR tavoli	R/W	R/W (propri affiliati)	R/W (proprio)	R/W (escluso delete locale/billing)	-	-	R (solo vista pubblica non sensibile)
+Pairing & revoca dispositivi Staff	R/W	-	R/W (proprio)	R	-	-	-
+Cassa Fedeltà (lookup 5-char, +1, riscatto, gift card)	R/W	-	R/W	R/W	R/W (solo se scope cashier/full_staff)	-	-
+Tessera personale Cliente	-	-	-	-	-	R (solo propria via card_secret_token)	Crea nuova tessera (rate-limited)
+Sala & Radar Live Tavoli (table_calls, waitlist)	R	-	R/W	R/W	R/W (se floor/full_staff)	-	Invia chiamata/entra in coda (verificato)
+Recensioni neutrali & Feedback privati	R	-	R/W stato lettura	R/W stato lettura	-	Invia feedback opz.	Click link recensione / Invia feedback opz.
+Agenda (bookings) & Preventivi (quote_requests)	R	-	R/W	R/W	R (sola lettura agenda)	Gestisce propria prenotazione (token)	Invia prenotazione / richiesta preventivo
+AI Copilot	R	-	Usa (se piano >= Completo AI)	Usa (se piano >= Completo AI)	-	-	-
+Export GDPR JSON / Eliminazione locale	R/W	R (export propria agenzia)	R/W (proprio locale)	-	-	Richiede export/delete propria tessera	-
+DOCUMENTO E — PROGETTAZIONE RLS PER TUTTE LE 27 TABELLE
+Funzioni Helper SECURITY DEFINER (con SET search_path = public, auth)
+is_superadmin(): verifica auth.uid() IS NOT NULL, profiles.is_superadmin = true e claim JWT aal = 'aal2'.
+is_agency_member(p_agency_id uuid): verifica appartenenza in agency_members per auth.uid().
+is_venue_owner(p_venue_id uuid): verifica role = 'owner' in venue_members (o venues.owner_user_id = auth.uid()).
+is_venue_manager_or_owner(p_venue_id uuid): verifica appartenenza in venue_members oppure che il locale appartenga a un'agenzia in cui auth.uid() è agency_member.
+has_active_subscription(p_venue_id uuid): verifica in subscriptions che il locale (e l'eventuale agenzia gestore) sia in stato trial (non scaduto) o active.
+Politiche Tabella per Tabella (Corrispondenza esatta #1–#27)
+platform_settings: SELECT pubblico per chiavi marcate pubbliche (es. piani); ALL solo is_superadmin().
+profiles: SELECT/UPDATE solo id = auth.uid() o is_superadmin(). INSERT gestito da trigger auth.users; trigger blocca modifica di is_superadmin da client.
+agencies: SELECT pubblico limitato (tramite view/RPC sicura per branding pubblico) o per is_agency_member(id) / is_superadmin(); INSERT/UPDATE/DELETE is_superadmin(), UPDATE limitato a campi branding per agency_owner.
+agency_members: SELECT per membri della stessa agenzia o is_superadmin(); ALL solo is_superadmin() o agency_owner della stessa agenzia.
+venues: SELECT pubblico mai diretto sulla tabella base con campi sensibili (espone viste/RPC pubbliche senza notification_email, ntfy_topic, whatsapp_number se non necessari); SELECT/UPDATE in dashboard per is_venue_manager_or_owner(id) o is_superadmin(); INSERT autenticato (creazione proprio locale o da agency admin per propria agenzia); DELETE solo is_venue_owner(id) o is_superadmin().
+venue_members: SELECT per is_venue_manager_or_owner(venue_id) o is_superadmin(); INSERT/UPDATE/DELETE solo is_venue_owner(venue_id) o is_superadmin().
+staff_devices: nessun accesso anonimo; SELECT/INSERT/UPDATE/DELETE solo is_venue_owner(venue_id) o is_superadmin(). Autenticazione dispositivo via Edge Function staff-device-auth con service_role.
+venue_modules: SELECT pubblico consentito solo sui moduli abilitati (is_enabled = true) senza segreti via RPC; ALL per is_venue_manager_or_owner(venue_id) o is_superadmin().
+subscriptions: SELECT per is_venue_manager_or_owner(venue_id), is_agency_member(agency_id), is_agency_member(managed_by_agency_id) o is_superadmin(); INSERT/UPDATE/DELETE esclusivamente via Edge Function admin-subscription-action (is_superadmin() o agency_admin limitatamente ai locali della propria agenzia e mai oltre il tetto del piano agenzia).
+subscription_events: SELECT stessi soggetti della rispettiva subscriptions; INSERT solo server-side (service_role in RPC/Edge); UPDATE/DELETE negati a tutti (append-only).
+partner_leads: SELECT/UPDATE per is_superadmin() (e is_agency_member(agency_id) per lead della propria agenzia); INSERT pubblico consentito solo tramite Edge Function con rate limit/anti-bot.
+customers: zero accesso anon diretto sulla tabella. SELECT/UPDATE in dashboard per is_venue_manager_or_owner(venue_id) o is_superadmin(); SELECT per auth_user_id = auth.uid(); lettura/scrittura da tessera cliente anonima e cassa staff esclusivamente via Edge Functions validate (card_secret_token hash match o staff_device token valido).
+loyalty_transactions: zero accesso anon; SELECT per is_venue_manager_or_owner(venue_id), is_superadmin() o cliente proprietario; INSERT solo tramite RPC/Edge atomica di cassa/sistema; UPDATE/DELETE negati (immutabile).
+gift_cards: zero accesso anon diretto; SELECT per is_venue_manager_or_owner(venue_id) o is_superadmin(); emissione e scalatura saldo via Edge/RPC atomica.
+flash_offers: SELECT pubblico per is_active = true AND now() <= ends_at; ALL per is_venue_manager_or_owner(venue_id) o is_superadmin().
+surveys: SELECT pubblico per is_active = true; ALL per is_venue_manager_or_owner(venue_id) o is_superadmin().
+survey_votes: zero lettura diretta dei voter_hash; INSERT tramite Edge Function con dedup (survey_id, voter_hash); SELECT aggregati via view/RPC.
+wheel_spins: zero accesso anon diretto; SELECT per is_venue_manager_or_owner(venue_id) o is_superadmin(); INSERT/riscatto solo via Edge Function (wheel-spin).
+review_events: SELECT aggregato per is_venue_manager_or_owner(venue_id) o is_superadmin(); INSERT solo tramite Edge Function public-review-action.
+private_feedbacks: zero accesso anon in lettura; SELECT/UPDATE(status) solo is_venue_manager_or_owner(venue_id) o is_superadmin(); INSERT solo tramite Edge Function public-review-action con privacy_consent = true obbligatorio.
+venue_tables: SELECT pubblico limitato a id, venue_id, label, zone per tavoli attivi (mai qr_secret_version in chiaro!); ALL per is_venue_manager_or_owner(venue_id) o is_superadmin().
+table_calls: zero lettura anon; SELECT/UPDATE per is_venue_manager_or_owner(venue_id) o is_superadmin() (e per sala Staff via Edge/token scoped); INSERT solo via Edge Function public-table-call dopo verifica GPS o QR firmato.
+waitlist_entries: zero lettura lista completa da anon (protegge nomi e telefoni); SELECT/UPDATE per is_venue_manager_or_owner(venue_id) o is_superadmin(); il singolo ospite legge solo il proprio stato posizione tramite guest_token_hash via Edge Function.
+bookings: zero lettura anon; SELECT/UPDATE per is_venue_manager_or_owner(venue_id) o is_superadmin(); cliente legge/annulla solo la propria prenotazione tramite manage_token_hash via Edge Function.
+quote_requests: zero lettura anon; SELECT/UPDATE per is_venue_manager_or_owner(venue_id) o is_superadmin(); INSERT solo via Edge Function con validazione schema step.
+whatsapp_orders: zero lettura anon; SELECT per is_venue_manager_or_owner(venue_id) o is_superadmin(); INSERT via Edge Function al momento dell'invio ordine.
+audit_logs: SELECT solo is_superadmin() (e per venue_id limitato ai propri log per is_venue_owner(venue_id)); INSERT solo da trigger/Edge service_role; UPDATE/DELETE vietati a chiunque.
+DOCUMENTO F — AUTH, EDGE FUNCTIONS, TOKEN E ANTI-ENUMERAZIONE
+1. Flussi di Autenticazione
+Business Owner / Manager / Agency Admin: Supabase Auth (Email + Password o Magic Link), sessione JWT standard, venue_members / agency_members.
+Superadmin: Supabase Auth + MFA TOTP obbligatoria (aal2). Nessun segreto, password o hash salvato nel codice sorgente o nel bundle frontend.
+Staff Dispositivi:
+L'Owner crea un record in staff_devices ottenendo un link/codice di pairing monouso (scadenza 10 minuti).
+La Edge Function staff-device-auth verifica l'hash del pairing code, genera un device_token casuale a 256 bit (salvando solo token_hash in DB) e restituisce un JWT firmato a breve durata con claim { venue_id, staff_device_id, role_scope }.
+L'Owner può revocare qualsiasi dispositivo con un clic (revoked_at = now(), is_active = false), invalidando immediatamente le azioni successive.
+2. Sicurezza Tessera Cliente & Protezione Anti-Enumerazione
+Il codice a 5 caratteri (personal_code, es. K7M9P, alfabeto da 32 caratteri = ~33,5M combinazioni) serve esclusivamente alla lettura rapida in cassa da parte di Owner/Manager/Staff autenticati.
+Regola anti-enumerazione:
+Nessun endpoint pubblico anonimo accetta personal_code per restituire nome, saldo o dettagli cliente.
+Il cliente visualizza la propria tessera esclusivamente presentando il card_secret_token (token opaco a 256 bit salvato nel browser al momento della registrazione e verificato via SHA-256 contro customers.card_secret_hash, oppure tramite QR firmato dalla cassa).
+In caso di cambio telefono, il recupero avviene presso la cassa del locale o tramite link email firmato monouso (se il cliente ha fornito email con verifica).
+Tutte le rotte pubbliche applicano rate limiting per (ip_hash, venue_id) e throttling progressivo.
+3. Radar Live GPS + Token QR Firmato ai Tavoli (POST /public-table-call)
+Ogni QR stampato per il tavolo T contiene table_id + firma HMAC-SHA256 lato server su (venue_id, table_id, qr_secret_version).
+Quando l'ospite preme "Chiama Cameriere" o "Chiedi il Conto":
+Il client invia venue_id, table_id, call_type, eventuale table_qr_token (se arrivato da QR) ed eventuali coordinate lat/lng (se GPS concesso).
+La Edge Function applica la policy venues.gps_enforcement_mode:
+hybrid_gps_or_qr (Default raccomandato): accetta se (a) distanza Haversine <= gps_radius_meters OPPURE (b) table_qr_token valido con firma corretta e qr_secret_version corrispondente al record attivo in venue_tables.
+gps_required: accetta solo se GPS valido entro raggio (usabile per dehors/aree aperte dove il titolare preferisce il solo geofence).
+qr_only: accetta solo con table_qr_token firmato.
+In tutti i casi, applica cooldown anti-spam per (table_id, call_type) (es. 90 secondi) e salva verification_method + distance_meters per trasparenza in sala.
+Se il titolare ristampa/rigenera i QR di un tavolo compromesso, incrementa qr_secret_version invalidando all'istante tutte le foto dei vecchi QR.
+4. Flusso Recensioni Neutrali (POST /public-review-action)
+action = 'track_public_click': registra evento anonimo in review_events e restituisce google_review_url senza alcun parametro stella.
+action = 'submit_private_feedback': verifica privacy_consent === true, sanitizza il testo, applica rate limit e inserisce in private_feedbacks. Non blocca né sostituisce in alcun modo la visualizzazione del link recensione pubblica.
+5. Elenco Completo Edge Functions
+public-venue-bootstrap: restituisce stato pubblico sicuro del locale (tema, branding agenzia White-Label se presente, moduli abilitati con config_json pubblico, zero email/topic/telefono privati).
+public-loyalty-register: registra nuovo cliente, genera personal_code unico nel locale e card_secret_token (restituito una sola volta al client, salvato come hash).
+public-card-view: verifica card_secret_token via hash e restituisce stato tessera, movimenti e premi.
+counter-loyalty-action: riservato a Owner/Manager/Staff autenticato; lookup per personal_code o QR, +1 Timbro, Riscatta Premio, emissione/scalatura gift_cards.
+public-table-call: verifica GPS / table_qr_token firmato, anti-spam e insert table_calls.
+public-review-action: tracking click recensione neutrale + invio private_feedbacks.
+public-engagement: estrazione RNG server-side wheel-spin, claim atomico flash_offers, voto surveys, ingresso waitlist_entries, creazione bookings (con generazione UID .ics), invio quote_requests, log whatsapp_orders.
+staff-device-auth: scambio codice pairing / rinnovo sessione scoped staff.
+admin-subscription-action: cambio piano, attivazione manuale, estensione trial (15/30 gg), sospensione, scrittura append-only subscription_events (Superadmin o Agency Admin nei limiti di competenza).
+ai-copilot: carica contesto locale direttamente da PostgreSQL lato server, verifica piano (completo_ai / agenzia_wl) e limite richieste, inoltra ultimi max 10 turni a LLM opzionale.
+gdpr-export: esporta pacchetto JSON completo del locale o cancella dati cliente su richiesta autenticata con log in audit_logs.
+DOCUMENTO G — STRUTTURA CARTELLE DEL NUOVO PROGETTO
+Text
+spotly-2/
+├── package.json
+├── vite.config.ts
+├── index.html
+├── public/
+│   ├── manifest.webmanifest
+│   ├── sw.js
+│   └── img/logo-spotly.png
+├── src/
+│   ├── main.tsx
+│   ├── App.tsx
+│   ├── core/
+│   │   ├── i18n/                 # Dizionario bilingue IT/EN completo
+│   │   ├── theme/                # Palette Blu/Smeraldo + 4 temi + override White-Label
+│   │   ├── modules/              # Registro centrale moduli + preset settoriali
+│   │   ├── qr/                   # Generatore QR locale + export locandine A4/A5 & card social
+│   │   └── auth/                 # Gestione sessione Owner/Staff/Superadmin(MFA)/Customer
+│   ├── apps/
+│   │   ├── business/             # Dashboard adattiva, cassa 5-char, radar live, agenda, preventivi, copilot
+│   │   ├── customer/             # Vista cliente mobile-first, tessera, tavoli QR+GPS, recensioni neutrali, giochi
+│   │   ├── agency/               # Console White-Label agenzie partner
+│   │   └── superadmin/           # Console globale (piani manual-first, agenzie, audit, lead)
+│   ├── widgets/                  # Embed ?widget= leggeri (prenotazioni, preventivi, coda, fedeltà)
+│   └── lib/
+│       ├── supabase.ts           # Client tipizzato
+│       └── api.ts                # Wrapper Edge Functions con gestione errori chiara IT/EN
+└── supabase/
+    ├── migrations/               # DDL 27 tabelle + indici + trigger + funzioni helper + RLS
+    ├── functions/                # Le 11 Edge Functions Deno
+    └── tests/                    # Test integrazione RLS, cross-tenant, anti-enumerazione, GPS+QR
+DOCUMENTO H — PIANO DI SVILUPPO AGGIORNATO PER FASI
+(Allineato 1:1 al piano riportato al punto 6 della Sezione Finale)
+Fase 0 — Fondamenta Database, Auth, RLS & Edge Security: progetto Supabase dedicato 2.0, migrazioni 27 tabelle, trigger anti-escalation, funzioni SECURITY DEFINER, RLS completa, test SQL/integrazione isolamento cross-tenant e cross-agency, MFA Superadmin.
+Fase 1 — Core Engine, Moduli & Abbonamenti Manual-First: Module Engine, preset settoriali, temi/White-Label, gestione manual-first piani (14,90€/29,90€/79,00€), trial 15gg/30gg, subscription_events, Superadmin Console e Agency Admin Console.
+Fase 2 — Spotly Business & Customer Core (Fedeltà, Cassa, Recensioni Neutrali, Gift Card): cassa 5 caratteri, tessera card_secret_token, QR locale + locandine A4/A5, recensioni neutrali + feedback privati opzionali, onboarding e modalità Staff pairing.
+Fase 3 — Sala, Prenotazioni, Preventivi & Engagement: Radar Live Tavoli (GPS OR signed QR), lista d'attesa live, agenda .ics, preventivi 3-step separati, asporto WhatsApp 0%, ruota server-RNG, offerte lampo, sondaggi, widget iframe.
+Fase 4 — Moduli Opzionali, PWA & Hardening Pre-Lancio: AI Copilot contestuale opzionale, Web Push / ntfy / email opzionali, export GDPR JSON, suite completa test E2E, audit sicurezza e verifica compatibilità migrazione da 1.0.
+DOCUMENTO I — PIANO DI TEST & CRITERI DI VERIFICA
+Nessun controllo descritto in questo documento viene considerato sicuro sulla carta: la sicurezza e l'affidabilità devono essere dimostrate dai seguenti test automatici e manuali obbligatori prima del rilascio:
+Test Isolamento Cross-Tenant (venue A vs venue B):
+Utente Owner del locale A tenta SELECT/UPDATE/DELETE verso record di locale B su tutte le 27 tabelle (diretto PostgREST e via Edge Function): atteso 0 righe / HTTP 403.
+Test Isolamento Cross-Agency (agency A vs agency B):
+Agency Admin A tenta lettura locali, lead, abbonamenti o cambio piano di un locale appartenente ad Agency B o indipendente: atteso HTTP 403.
+Test Anti-Enumerazione & Protezione PII:
+Chiamate anonime con codici casuali a 5 caratteri verso public-card-view / PostgREST: nessuna risposta deve restituire nomi, telefoni, email o punti; dopo soglia rate limit atteso HTTP 429.
+Tentativo di lettura customers, waitlist_entries, bookings, quote_requests, private_feedbacks con chiave anon direttamente via REST API: atteso 0 righe / errore permesso.
+Test Staff Pairing & Revoca Immediata:
+Pairing con codice scaduto o già usato -> fallimento (HTTP 401).
+Dispositivo staff con role_scope = 'floor' che tenta azione cassa timbri -> HTTP 403.
+Dopo revoca dispositivo da parte dell'Owner, la chiamata successiva con il token precedente deve fallire immediatamente (HTTP 401).
+Test Superadmin MFA & Anti-Escalation:
+Tentativo UPDATE profiles SET is_superadmin = true da utente autenticato normale -> bloccato dal trigger DB.
+Utente is_superadmin = true con sessione aal1 (senza secondo fattore MFA) -> negato accesso alle operazioni Superadmin (is_superadmin() ritorna false).
+Test Sistema Recensioni Non-Gating:
+Verifica UI/DOM e payload API: nessun selettore stelle condiziona la visibilità o la destinazione di google_review_url; invio feedback privato richiede privacy_consent = true ed è accessibile indipendentemente da qualsiasi voto.
+Test Coesistenza GPS + QR Tavolo:
+GPS negato/assente + table_qr_token valido -> chiamata tavolo accettata (verification_method = 'signed_qr_token').
+GPS valido entro raggio (<= gps_radius_meters) senza table_qr_token -> accettata (gps_verified).
+GPS fuori raggio + QR assente/firmato con qr_secret_version obsoleta -> rifiutata (HTTP 403).
+Chiamate ripetute entro finestra cooldown dallo stesso tavolo -> rifiutate (HTTP 429).
+Test Integrità Economica & Giochi:
+Ruota: salvataggio configurazione con somma spicchi != 100% o spicchio < 10% -> bloccato; tentativo invio premio scelto dal client -> ignorato dal server RNG.
+Offerte lampo con max_claims = 1 colpite da richieste concorrenti -> massimo 1 claim riuscito.
+Abbonamento scaduto/sospeso -> blocco creazione nuovi movimenti/moduli premium lato server.
+DOCUMENTO J — STIMA COSTI INIZIALI (€0/MESE) E SCALABILITÀ FUTURA
+Voce	Fase Lancio (Costo Zero)	Limiti Gratuiti Indicativi	Soglia Upgrade Futuro	Costo Stimato Post-Crescita
+Hosting Frontend (Vercel Hobby)	0 €/mese	100 GB bandwidth, deploy da GitHub	Traffico elevato o team multi-seat commerciale	~20 $/mese (Pro)
+Backend & DB (Supabase Free)	0 €/mese	500 MB DB, 50.000 MAU Auth, 500k Edge invocations, 1 GB Storage	>500 MB DB, necessità backup giornalieri automatici PITR, no pause	~25 $/mese (Pro)
+Repository & CI (GitHub Free)	0 €/mese	Repo privati + 2.000 min Actions/mese	Workflow CI pesanti frequenti	0–4 $/mese
+Notifiche (Realtime + Web Push + ntfy)	0 €/mese	Push browser gratuite, topic ntfy pubblici	Volumi altissimi dedicati o server ntfy privato	0–10 €/mese
+AI Copilot (Opzionale)	0 €/mese (se spento o free tier)	Free tier API o attivazione solo su piano Completo AI (29,90 €)	Consumo token esteso su molti locali paganti	Variabile a consumo (coperto ampiamente dal margine del piano 29,90 €)
+Email Transazionali (Opzionale)	0 €/mese	Free tier fino a ~3.000 email/mese	>3.000 prenotazioni/notifiche email al mese	~15–20 €/mese
+Pagamenti (Fase 1 Manual-First)	0 €/mese fissi	Link SumUp/bonifico esterni	Eventuale automazione webhook Stripe/SumUp in Fase 2+	Solo commissione per transazione
+DOCUMENTO K — PIANO DI MIGRAZIONE FUTURA DA SPOTLY 1.0 (SOLO PROGETTO, NESSUNA ESECUZIONE ORA)
+Principio Zero Impatto su 1.0: lo script ETL (da scrivere solo al momento opportuno) leggerà dal DB 1.0 esclusivamente in sola lettura, mappando ogni record tramite legacy_1x_id in modo idempotente (UPSERT su legacy_1x_id).
+Mappatura Principale:
+agenzie_partner -> agencies + subscriptions (agenzia_wl)
+negozi -> venues + venue_modules (convertendo eventuali flag sparsi in venue_modules centralizzati) + subscriptions
+clienti -> customers (generazione ex-novo di card_secret_hash sicuro al primo accesso/migrazione)
+movimenti_punti -> loyalty_transactions
+appuntamenti -> bookings, con split automatico: i record di 1.0 salvati con prefisso PREVENTIVO: vengono estratti e spostati puliti dentro quote_requests!
+lista_attesa -> waitlist_entries; chiamate_tavolo -> table_calls.
+Conversione Recensioni Senza Gating: eventuali impostazioni 1.0 di filtraggio stelle vengono convertite migrando l'URL pubblico in venues.google_review_url e attivando eventualmente il modulo feedback privato indipendente, eliminando qualunque soglia stelle.
+Adapter Transitorio localStorage: alla prima apertura sulla nuova app (solo se necessario per locali migrati), eventuali preferenze UI non critiche locali vengono allineate al DB senza mai sovrascrivere lo stato autoritativo del server.
+Rollback Deterministico (< 2 minuti): mantenendo Spotly 1.0 congelata e intatta sul suo vecchio dominio/progetto fino al completamento del cutover DNS, un eventuale rollback richiede unicamente il ripristino del puntamento DNS verso 1.0.
+SEZIONE FINALE OBBLIGATORIA (7 PUNTI)
+1. Modifiche effettuate rispetto al Documento 1
+Eliminato integralmente il review gating: rimossa ogni logica di instradamento 4–5 stelle -> Google / 1–3 stelle -> canale privato dai documenti B, C, E, F e I; introdotto il modello review_events (neutrale) + private_feedbacks (canale autonomo opzionale con consenso privacy).
+Reso coesistente GPS Radar Live e QR Firmato ai tavoli: aggiunta la tabella venue_tables con qr_secret_version revocabile, venues.gps_enforcement_mode (hybrid_gps_or_qr, qr_only, gps_required) e logica duale in public-table-call.
+Rafforzata protezione anti-enumerazione e sicurezza token: vietato l'accesso pubblico PII tramite codice a 5 caratteri; introdotto card_secret_hash, staff_devices con pairing monouso e scope per ruolo, e MFA aal2 obbligatoria per Superadmin.
+Confermata centralizzazione configurazioni: eliminata la dipendenza da localStorage per moduli, metadati e configurazioni (venue_modules + venues), e separato quote_requests da bookings.
+Resa manual-first la gestione abbonamenti in Fase 1: rimosso il billing-webhook dalla Fase 1, sostituito da admin-subscription-action + subscription_events append-only.
+Allineato 1:1 lo schema database (27 tabelle esatte): uniformati diagramma ER (Doc C), elenco tabelle/colonne/indici/vincoli (Doc C) e matrice RLS completa (Doc E).
+Esplicitati test obbligatori come prova di sicurezza: aggiunti test cross-tenant, cross-agency, anti-enumeration, non-gating e GPS+QR in Doc I.
+2. Funzionalità preservate (100% da Spotly 1.0)
+Tessera fedeltà digitale, QR SPOTLY-CARD, codice personale 5 caratteri (no 0/O/1/I) e cassa veloce con +1 Timbro / Riscatta Premio (senza telefono nella cassa timbri).
+Richiesta recensioni pubbliche (in forma neutrale corretta) e feedback privato al locale.
+Gift Card digitali con saldo scalare; promo Compleanni; Referral B2C ("Porta un amico") e B2B (?ref_shop= trial 30gg).
+Ruota della fortuna (2–8 spicchi, somma 100%, minimo 10%); Offerte Lampo; Sondaggi 1 domanda / 3 opzioni.
+Configuratore Preventivi a 3 step; Prenotazioni Smart / Agenda con .ics, ntfy, email opzionale e WhatsApp verso il cliente.
+Tavoli QR/NFC con chiamata cameriere/conto e Radar Live in sala; Lista d'Attesa Live; Menu digitale; Asporto/Delivery WhatsApp a 0% commissioni (senza numeri personali hardcoded).
+QR Code, Locandine A4/A5, Card Social, Widget iframe (?widget=), Modalità Staff rapida, Copilota AI con 10 messaggi in memoria + 3 prompt rapidi + contesto reale locale.
+Onboarding guidato con preset settoriali, bilinguismo IT/EN, identità visiva Blu #2563EB / Smeraldo #059669 + 4 temi, Superadmin, Agenzie White-Label, piani 14,90€ / 29,90€ / 79,00€, export GDPR JSON e PWA.
+3. Criticità risolte
+Rischio policy/legale recensioni: risolto eliminando il review gating.
+Blocco clienti indoor senza GPS: risolto affiancando token QR tavolo firmato e revocabile al geofence GPS.
+Fuga PII / enumerazione codici corti: risolto limitando il codice a 5 caratteri alla sola cassa autenticata e usando card_secret_token ad alta entropia per il cliente.
+Hardcoding credenziali/numeri e fragilità localStorage: risolti spostando autenticazione su Supabase Auth + MFA, token staff revocabili su DB e configurazioni su venue_modules / venues.
+Inconsistenza schema ER / RLS: risolta con elenco esatto e verificato di 27 tabelle 1:1.
+Mescolamento preventivi dentro appuntamenti: risolto con quote_requests dedicata.
+4. Criticità ancora aperte (da monitorare prima dell'implementazione)
+Gestione recupero tessera da nuovo smartphone: se il cliente perde il browser/dispositivo su cui era salvato card_secret_token e non ha lasciato email in fase di iscrizione, il recupero può avvenire solo in cassa tramite l'operatore (scelta intenzionale per evitare enumerazione via telefono/nome da API pubbliche).
+Limiti del Free Tier Supabase sotto picco di traffico Realtime: molti locali simultanei con Radar Live + Lista d'Attesa attivi possono avvicinare il limite connessioni concorrenti Realtime del piano gratuito (mitigabile con unsubscribe automatico su tab inattive e polling leggero di fallback).
+Affidabilità notifiche email gratuite senza dominio SMTP dedicato: usare form gateway esterni o tier gratuiti condivisi può esporre a spam-folder o limiti giornalieri; è necessario un fallback ntfy + Web Push sempre attivo in dashboard.
+Abuso spam da reti mobili condivise (NAT/CGNAT): il rate limiting basato solo su IP potrebbe penalizzare più clienti nello stesso locale sotto Wi-Fi unico; va combinato con table_id / session_hash / challenge leggera invisibile.
+5. Decisioni tecniche che richiedono approvazione prima di iniziare lo sviluppo
+Recupero tessera su nuovo telefono: confermi che, in assenza di email verificata del cliente, il recupero di card_secret_token debba avvenire solo in cassa (mostrando il QR di riabbinamento al cliente) per garantire zero rischio di enumerazione pubblica?
+Politica di default per i Tavoli: confermi che la modalità predefinita dei nuovi locali sia hybrid_gps_or_qr (accetta GPS entro 80m oppure QR tavolo firmato) lasciando al titolare l'opzione di restringere a gps_required o qr_only?
+Statistiche Recensioni: confermi di tracciare solo i click sul pulsante di recensione pubblica (review_events) più gli eventuali private_feedbacks volontari, senza alcuna raccolta di "stelle interne"?
+Gestione AI Copilot su piano Completo + AI: preferisci integrare in Fase 4 una chiave server-side configurabile a consumo con tetto mensile per locale (es. 300 messaggi/mese inclusi nei 29,90 €), oppure lasciare inizialmente un interruttore per-locale controllato da Superadmin?
+Stack Frontend: confermi React + TypeScript + Vite (SPA) su Vercel (massima leggerezza, compatibilità PWA offline-ready e zero costi SSR) rispetto a Next.js?
+6. Piano di sviluppo aggiornato per fasi
+Fase 0 — Fondamenta Database, Auth, MFA & RLS (27 tabelle): setup progetto Supabase 2.0 separato, DDL, indici, trigger anti-escalation, policy RLS su tutte le 27 tabelle, test automatizzati isolamento tenant/agenzia.
+Fase 1 — Motore Moduli, Temi White-Label & Abbonamenti Manual-First: Module Engine, preset settoriali, branding Blu/Smeraldo + override White-Label, console Superadmin (MFA) e Agency Admin, ciclo trial 15gg/30gg e subscription_events.
+Fase 2 — Core Business & Customer (Fedeltà, Cassa, Recensioni Neutrali, Gift Card): cassa 5 caratteri, tessera card_secret_token, pairing staff_devices, QR locale/locandine A4-A5, recensioni neutrali + feedback privati, gift card.
+Fase 3 — Sala, Prenotazioni, Preventivi & Engagement: Radar Live (GPS OR signed QR), lista d'attesa live, agenda .ics, preventivi 3-step, asporto WhatsApp 0%, ruota server-RNG, offerte lampo, sondaggi, widget iframe.
+Fase 4 — Moduli Opzionali, PWA, GDPR & Hardening: AI Copilot opzionale, Web Push + ntfy + email opzionale, export GDPR JSON, test E2E completi e validazione piano di migrazione da 1.0.
+7. Criteri di accettazione per ogni fase
+Fase 0: tutte le 27 tabelle hanno RLS attiva; 100% dei test automatici cross-tenant, cross-agency, anti-escalation is_superadmin e blocco letture anon PII passano con esito verde.
+Fase 1: un Superadmin con MFA cambia piano in tempo reale con registrazione in subscription_events; un Agency Admin crea/gestisce solo i propri locali con branding White-Label e non vede alcun dato di altre agenzie; cambio modulo persistito esclusivamente su DB (venue_modules).
+Fase 2: iscrizione cliente rilascia card_secret_token e codice 5 caratteri; lookup anonimo con solo codice 5 caratteri fallisce; cassiere autenticato (Owner o Staff device valido) convalida +1 Timbro e Riscatta Premio; flusso recensioni mostra il link pubblico senza filtri per stelle; revoca dispositivo Staff blocca la chiamata successiva entro 1 secondo.
+Fase 3: chiamata tavolo riesce sia con GPS <= 80m sia con GPS negato + QR firmato valido, e fallisce con QR con qr_secret_version revocata; preventivi salvati solo in quote_requests e prenotazioni in bookings con .ics scaricabile; ruota rifiuta somma != 100% o spicchi < 10% ed esegue RNG solo su Edge Function; offerte lampo rispettano max_claims sotto test concorrente.
+Fase 4: app installabile come PWA; export GDPR produce JSON completo e registra voce in audit_logs; assenza totale di segreti/numeri hardcoded verificata via scan automatico sul bundle compilato; superamento della suite completa di test di sicurezza e regressione prima del cutover.
