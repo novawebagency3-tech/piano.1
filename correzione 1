@@ -1,7 +1,7 @@
 # SPOTLY 2.0 — SPECIFICA TECNICA COMPLETA
 ## Documento di prodotto, architettura, sicurezza, database, migrazione e criteri di accettazione
 
-**Versione:** 2.2 — revisione integrativa con simulazione end-to-end del Modulo 4  
+**Versione:** 2.3 — integrazione formula FairTime e criteri di calcolo  
 **Stato:** specifica progettuale approvata per la successiva fase di implementazione  
 **Repository documentale:** \`lumiebuci-ai/piano-1-\`  
 **File:** \`correzione 1\`  
@@ -1938,7 +1938,7 @@ Il progetto non è dichiarabile pronto per il go-live finché il DDL reale, gran
 
 Nessun elemento Q è una licenza a introdurre default arbitrari. Ogni decisione viene chiusa con valore, motivazione, owner, data e test/contratto associato.
 
-**Fine della baseline definitiva di progettazione Spotly 2.0 — versione 2.2.**
+**Fine della baseline definitiva di progettazione Spotly 2.0 — versione 2.3.**
 
 
 # DOCUMENTO R — MODULO 4: SMART AGENDA AI, INTEGRAZIONE E SIMULAZIONE END-TO-END
@@ -2019,7 +2019,57 @@ La finestra di risposta standard di 30 minuti riguarda il tempo concesso al clie
 - La compensazione si applica solo quando il ritardo è imputabile all'attività e verificabile.
 - Il pulsante «Sono arrivato/a» produce una registrazione server-side quando il server è raggiungibile.
 - Se il server non è raggiungibile, l'evento resta **in attesa di verifica**. L'orario del dispositivo può essere conservato come informazione tecnica dichiarata, ma non sostituisce il timestamp server-side e non costituisce da solo prova certificata.
-- La formula matematica, le percentuali e i limiti economici FairTime restano **da definire**; non sono stabiliti da questa appendice.
+### R5.1 Formula proporzionale della compensazione
+
+La compensazione FairTime è calcolata con la seguente formula:
+
+\[
+C=P\times Q\times\frac{\min(R,D)}{D}
+\]
+
+Dove:
+- **C** = compensazione teorica calcolata.
+- **P** = prezzo del servizio interessato.
+- **Q** = percentuale di compensazione configurata, espressa come valore decimale tra 0 e 1.
+- **R** = minuti di attesa effettiva del cliente imputabili all'attività e verificati.
+- **D** = durata prevista del servizio, in minuti, strettamente maggiore di zero.
+
+La funzione \(\min(R,D)\) limita i minuti conteggiati alla durata del servizio. Di conseguenza, la compensazione non può superare \(P\), purché \(Q\leq1\). Il limite monetario massimo per singolo evento è quindi il prezzo del servizio interessato; non si applicano moltiplicatori che possano generare una compensazione superiore a tale prezzo.
+
+### R5.2 Determinazione del ritardo R
+
+- Se il cliente ha registrato e verificato il proprio arrivo entro o prima dell'orario previsto, il conteggio parte dall'orario previsto dell'appuntamento.
+- Se il cliente arriva dopo l'orario previsto, il conteggio parte dall'orario di arrivo verificato, non dall'orario originario.
+- Il conteggio termina all'inizio effettivo del servizio, verificato secondo le evidenze disponibili.
+- Il ritardo deve essere imputabile all'attività. Un ritardo causato dal cliente non genera compensazione per il periodo precedente al suo arrivo.
+- Se arrivo o inizio effettivo non sono verificabili con sufficiente affidabilità, il caso passa alla procedura di verifica/contestazione; non viene attribuita automaticamente responsabilità a una parte.
+- Preparazione, pulizia e intervalli tecnici non aumentano la durata D del servizio ai fini della formula, salvo che costituiscano una prestazione venduta e descritta separatamente al cliente.
+
+### R5.3 Soglia di attivazione
+
+La soglia scelta dal proprietario resta 10 oppure 15 minuti. La soglia è una condizione di attivazione, non una franchigia da sottrarre:
+- se il ritardo verificato è inferiore alla soglia, non si calcola compensazione;
+- al raggiungimento della soglia, si usa nella formula l'intero ritardo verificato R, non soltanto i minuti eccedenti la soglia.
+
+Esempio: soglia 10 minuti e ritardo verificato 12 minuti: la formula usa R=12, non R=2.
+
+### R5.4 Arrotondamento e controlli
+
+- Il risultato monetario è arrotondato ai centesimi con una regola unica e documentata a livello applicativo.
+- Il sistema rifiuta durate nulle/negative, percentuali fuori intervallo e dati temporali incoerenti.
+- La formula è identica nei piani Standard e AI.
+- Nel piano AI, l'AI può spiegare i dati e i passaggi del calcolo, ma non può modificare P, Q, R, D, il risultato o le regole.
+- Il calcolo non equivale automaticamente a un pagamento o rimborso: l'esecuzione economica segue il processo autorizzato e le capacità del provider.
+
+### R5.5 Parametri economici ancora da approvare
+
+La struttura matematica e i criteri temporali sopra descritti sono definiti come baseline progettuale. Restano da approvare esplicitamente:
+- percentuale predefinita Q;
+- intervallo minimo e massimo entro cui il proprietario può personalizzare Q;
+- eventuali differenze ammesse per categoria di servizio, se necessarie e non discriminatorie;
+- modalità e tempi di riconoscimento/pagamento della compensazione.
+
+Non usare il 50% dell'esempio come valore predefinito o valore approvato. I parametri economici devono essere comunicati al cliente prima della prenotazione e sottoposti a verifica legale prima del go-live.
 
 ## R6. Operazioni offline, concorrenza e riconnessione
 
