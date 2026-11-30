@@ -1,7 +1,7 @@
 # SPOTLY 2.0 — SPECIFICA TECNICA COMPLETA
 ## Documento di prodotto, architettura, sicurezza, database, migrazione e criteri di accettazione
 
-**Versione:** 2.1 — revisione definitiva della specifica  
+**Versione:** 2.2 — revisione integrativa con simulazione end-to-end del Modulo 4  
 **Stato:** specifica progettuale approvata per la successiva fase di implementazione  
 **Repository documentale:** \`lumiebuci-ai/piano-1-\`  
 **File:** \`correzione 1\`  
@@ -1938,4 +1938,170 @@ Il progetto non è dichiarabile pronto per il go-live finché il DDL reale, gran
 
 Nessun elemento Q è una licenza a introdurre default arbitrari. Ogni decisione viene chiusa con valore, motivazione, owner, data e test/contratto associato.
 
-**Fine della baseline definitiva di progettazione Spotly 2.0 — versione 2.1.**
+**Fine della baseline definitiva di progettazione Spotly 2.0 — versione 2.2.**
+
+
+# DOCUMENTO R — MODULO 4: SMART AGENDA AI, INTEGRAZIONE E SIMULAZIONE END-TO-END
+
+## R1. Ambito e stato
+
+Questa appendice integra la specifica Spotly 2.0 con le regole funzionali e di coordinamento del Modulo 4 — Smart Agenda AI, definite nella progettazione conversazionale e verificate mediante simulazione end-to-end.
+
+Stati:
+- **Approvato/progettato:** regola funzionale scelta e da rispettare nell'implementazione.
+- **Regola integrativa:** controllo di coordinamento emerso dalla simulazione e adottato per evitare conflitti tra moduli.
+- **Da definire/verificare:** valore, provider, vincolo tecnico o requisito legale che non può essere inventato.
+
+Questa appendice non dichiara implementate o collaudate le funzioni. Non autorizza modifiche a Supabase LIVE, Vercel o al codice dell'applicazione.
+
+## R2. Principi operativi inderogabili
+
+1. Nessuna prenotazione è confermata senza persistenza e verifica server-side.
+2. Nessun pagamento è considerato riuscito sulla sola base di un redirect del browser o di una schermata client.
+3. Nessuna operazione dall'esito incerto viene ripetuta alla cieca.
+4. Nessuna funzione AI o SPOT può superare i permessi dell'utente che l'ha invocata.
+5. Le modifiche operative, i rimborsi e le cancellazioni non vengono decisi autonomamente dall'AI.
+6. Il database primario rimane l'autorità sullo stato operativo. Non si attiva una scrittura concorrente su un database secondario quando lo stato del primario è incerto.
+7. Le notifiche non determinano lo stato di prenotazioni o pagamenti: sono eventi separati.
+8. Ogni operazione rilevante deve essere tracciabile con identificativo univoco, stato, timestamp server-side e risultato.
+
+## R3. Pagamenti, riserve temporanee e riconciliazione
+
+### R3.1 Flusso ordinario
+
+- Prima del pagamento, il server verifica disponibilità, servizio, sede, collaboratore, durata e intervalli di preparazione/pulizia.
+- Durante il pagamento lo slot viene riservato per il tempo ordinario già stabilito di 10 minuti.
+- La conferma definitiva avviene soltanto dopo verifica server-to-server dell'esito tramite provider autorizzato.
+- Le comunicazioni del provider devono essere autenticate; webhook e richieste devono essere idempotenti e deduplicate.
+- Un identificativo univoco collega tentativo di pagamento, prenotazione e operazioni di riconciliazione.
+
+### R3.2 Esito incerto alla scadenza dei 10 minuti — regola integrativa
+
+La scadenza dei 10 minuti non autorizza a liberare lo slot quando il pagamento potrebbe essere già avvenuto.
+
+Se allo scadere il risultato è incerto:
+1. il tentativo passa allo stato **Pagamento da verificare / riconciliazione**;
+2. lo slot resta protetto da altre acquisizioni incompatibili;
+3. Spotly interroga o riconcilia il provider con modalità sicure e senza generare un secondo addebito;
+4. la prenotazione viene confermata soltanto se il provider attesta il pagamento e il server completa i controlli;
+5. lo slot viene liberato soltanto quando il mancato pagamento o il fallimento risultano certi;
+6. se il provider non è raggiungibile, l'operazione resta in verifica e il proprietario viene informato secondo la procedura di assistenza.
+
+Il periodo massimo di riconciliazione e gli eventuali SLA dipendono dal provider selezionato e restano **da definire prima del go-live**. Non si deve inventare una durata universale.
+
+### R3.3 Lista d'attesa e disponibilità
+
+La ricerca di slot compatibili deve considerare:
+- appuntamenti confermati;
+- riserve temporanee attive;
+- pagamenti in elaborazione;
+- pagamenti dall'esito incerto;
+- blocchi di agenda, pause, assenze e buffer;
+- operazioni di modifica o riassegnazione non ancora concluse.
+
+La lista d'attesa non può proporre né acquisire uno slot protetto o non definitivamente libero.
+
+La finestra di risposta standard di 30 minuti riguarda il tempo concesso al cliente per rispondere alla proposta. La riserva di 10 minuti inizia soltanto quando il cliente accetta e acquisisce temporaneamente lo slot. I due timer hanno finalità distinte e non si sovrappongono.
+
+## R4. Riassegnazione collaboratori e variazioni della prenotazione
+
+- Un'assenza blocca le nuove prenotazioni sul collaboratore assente, ma non cancella automaticamente gli appuntamenti già confermati.
+- Il proprietario o il responsabile autorizzato consulta gli appuntamenti coinvolti e conferma le riassegnazioni.
+- Il cambio del solo collaboratore può essere applicato secondo le regole già approvate, con verifica di disponibilità e autorizzazioni e notifica al cliente.
+- Il cambio di collaboratore non autorizza implicitamente a cambiare sede, servizio, prezzo, condizioni, giorno o orario.
+- Ogni variazione che richiede accettazione del cliente segue il flusso di proposta e consenso già definito.
+- Un cambio di sede richiede verifica della disponibilità del servizio nella sede alternativa e accettazione del cliente.
+- Se non esiste un'alternativa compatibile, l'attività deve avviare la procedura prevista di modifica o cancellazione; nessun trasferimento automatico.
+
+## R5. FairTime e registrazioni temporali
+
+- Le soglie FairTime già definite restano 10 o 15 minuti, selezionabili dal proprietario; sotto la soglia non si calcola una compensazione.
+- La compensazione si applica solo quando il ritardo è imputabile all'attività e verificabile.
+- Il pulsante «Sono arrivato/a» produce una registrazione server-side quando il server è raggiungibile.
+- Se il server non è raggiungibile, l'evento resta **in attesa di verifica**. L'orario del dispositivo può essere conservato come informazione tecnica dichiarata, ma non sostituisce il timestamp server-side e non costituisce da solo prova certificata.
+- La formula matematica, le percentuali e i limiti economici FairTime restano **da definire**; non sono stabiliti da questa appendice.
+
+## R6. Operazioni offline, concorrenza e riconnessione
+
+- In assenza di connessione, l'applicazione può conservare una preparazione locale non ancora eseguita e mostrarla come **in attesa di verifica**.
+- Non deve dichiarare completate prenotazioni, modifiche, cancellazioni o pagamenti senza conferma del server.
+- Ogni comando operativo usa un identificativo univoco/idempotency key.
+- Al ripristino della connessione, il sistema interroga lo stato server prima di ripetere qualsiasi comando.
+- Se l'operazione risulta già completata, non viene ripetuta.
+- Se è fallita con certezza, può essere proposto un nuovo tentativo.
+- Se resta incerta, rimane in riconciliazione e non viene duplicata.
+- Le operazioni concorrenti sulla stessa risorsa devono essere serializzate o protette da transazioni/controlli atomici; non sono ammesse sovrascritture silenziose.
+
+## R7. Notifiche: coda e stato indipendenti
+
+Prenotazione, pagamento e notifica mantengono stati separati.
+
+Per ogni notifica si registrano almeno:
+- identificativo dell'evento originario;
+- destinatario e canale autorizzato;
+- stato: da inviare, inviata al provider, consegnata quando il provider lo conferma, fallita o da ritentare;
+- tentativi e timestamp;
+- esito del provider.
+
+L'invio usa deduplicazione/idempotenza. Un errore email/SMS/WhatsApp non annulla una prenotazione già salvata e non deve generare una seconda prenotazione. Spotly non dichiara consegnato un messaggio quando conosce soltanto l'avvenuto invio al provider.
+
+## R8. Controllo uniforme di SPOT e AI
+
+I controlli di autorizzazione, disponibilità, conflitto, sede, stato dell'operazione e conferma si applicano allo stesso modo a richieste:
+- testuali;
+- vocali;
+- avviate da automazioni;
+- provenienti da altri moduli.
+
+SPOT può preparare e proporre un'operazione, ma non può aggirare i permessi, le finestre temporali, le conferme o le regole economiche. In caso di ambiguità o risultato incerto deve fermarsi, informare l'utente e chiedere la verifica necessaria.
+
+## R9. Disattivazione di un modulo con operazioni in corso
+
+La disattivazione impedisce l'avvio di nuove operazioni, ma non deve interrompere bruscamente transazioni già iniziate. Prima di completare la disattivazione, Spotly deve:
+- identificare pagamenti, prenotazioni, modifiche e richieste ancora aperti;
+- portarli a uno stato sicuro e tracciabile;
+- informare il proprietario delle attività pendenti;
+- preservare dati e storico;
+- verificare le dipendenze con altri moduli.
+
+Non si disattiva una dipendenza critica lasciando operazioni in uno stato incoerente.
+
+## R10. Esito della simulazione end-to-end
+
+La simulazione ha coperto:
+1. prenotazione con acconto;
+2. ritardo del webhook e pagamento incerto;
+3. assenza del collaboratore;
+4. riassegnazione;
+5. lista d'attesa;
+6. registrazione dell'arrivo e ritardo FairTime;
+7. richiesta operativa tramite SPOT;
+8. interruzione del server;
+9. ripristino e riconciliazione.
+
+Le regole R3–R9 sono le correzioni di coordinamento emerse dalla simulazione. La simulazione è una verifica logica del progetto, non un test del software.
+
+## R11. Elementi aperti prima del go-live
+
+Non dichiarare completati:
+- formula, percentuali e limiti economici FairTime;
+- provider di pagamento e compatibilità effettiva con Acconto Protetto;
+- SLA e durata massima della riconciliazione dei pagamenti incerti;
+- provider e canali di notifica, costi e condizioni;
+- RPO/RTO: perdita dati massima tollerabile e tempo massimo di ripristino;
+- retention per categoria di dati e documenti;
+- test di concorrenza, idempotenza, webhook, failover e ripristino;
+- penetration test e revisione legale/privacy.
+
+Questi elementi richiedono decisioni o verifiche basate su provider reali, contratti, test e consulenza professionale.
+
+## R12. Limiti della modifica documentale
+
+La versione 2.2 aggiorna esclusivamente la specifica documentale. Non modifica:
+- repository dell'applicazione Spotly;
+- codice frontend o backend;
+- database o policy Supabase;
+- configurazioni o deployment Vercel;
+- chiavi, provider di pagamento o provider AI.
+
+Ogni implementazione futura dovrà passare da ambiente isolato, revisione, test e autorizzazione specifica prima di qualsiasi rilascio.
