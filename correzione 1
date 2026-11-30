@@ -1,7 +1,7 @@
 # SPOTLY 2.0 — SPECIFICA TECNICA COMPLETA
 ## Documento di prodotto, architettura, sicurezza, database, migrazione e criteri di accettazione
 
-**Versione:** 2.5 — obiettivi e architettura di backup e ripristino  
+**Versione:** 2.6 — architettura e regole delle notifiche  
 **Stato:** specifica progettuale approvata per la successiva fase di implementazione  
 **Repository documentale:** \`lumiebuci-ai/piano-1-\`  
 **File:** \`correzione 1\`  
@@ -1938,7 +1938,7 @@ Il progetto non è dichiarabile pronto per il go-live finché il DDL reale, gran
 
 Nessun elemento Q è una licenza a introdurre default arbitrari. Ogni decisione viene chiusa con valore, motivazione, owner, data e test/contratto associato.
 
-**Fine della baseline definitiva di progettazione Spotly 2.0 — versione 2.5.**
+**Fine della baseline definitiva di progettazione Spotly 2.0 — versione 2.6.**
 
 
 # DOCUMENTO R — MODULO 4: SMART AGENDA AI, INTEGRAZIONE E SIMULAZIONE END-TO-END
@@ -2419,3 +2419,171 @@ Prezzi, limiti e caratteristiche possono cambiare e vanno ricontrollati prima de
 
 ## T10. Limiti dell'aggiornamento
 Questa sezione aggiorna soltanto il documento di progettazione. Non attiva backup, non cambia piani o configurazioni, non esporta dati reali e non modifica applicazione, database, Supabase LIVE o Vercel.
+
+# DOCUMENTO U — NOTIFICHE, CANALI E CONSEGNA
+
+## U1. Principi generali
+
+Spotly adotta un sistema centralizzato di notifiche con canali indipendenti e configurabili. Le notifiche sono separate dalle operazioni che le generano: il fallimento dell'invio non annulla una prenotazione, un pagamento, una cancellazione o una modifica già confermati dal server.
+
+Canali previsti:
+- centro notifiche interno Spotly;
+- email;
+- SMS;
+- WhatsApp Business Platform.
+
+Principi:
+- notifiche operative separate da comunicazioni promozionali;
+- minimizzazione dei dati contenuti nei messaggi;
+- nessuna promessa di consegna quando il provider ha soltanto accettato la richiesta;
+- nessun passaggio automatico a un canale a pagamento non autorizzato;
+- nessuna dipendenza da un solo provider: adapter e interfaccia interna indipendenti dal fornitore;
+- registrazione dello stato e degli errori senza memorizzare contenuti o dati personali non necessari.
+
+## U2. Canali e impostazioni iniziali
+
+### U2.1 Centro notifiche interno Spotly
+
+- Disponibile per clienti, proprietari e collaboratori secondo i rispettivi permessi.
+- Le notifiche operative vengono registrate nel centro notifiche.
+- Contatore non lette, storico, stato letto/non letto e collegamento all'oggetto interessato.
+- Le notifiche interne non dipendono da email, SMS o WhatsApp.
+- L'utente può gestire preferenze di visualizzazione, ma non può disattivare gli avvisi essenziali di sicurezza e di stato account quando necessari.
+
+### U2.2 Email
+
+- Canale esterno principale al lancio.
+- Usato per conferme, promemoria, modifiche, cancellazioni, lista d'attesa, informazioni FairTime e comunicazioni di account.
+- Invio solo quando esiste un indirizzo valido e una base giuridica appropriata per quella specifica comunicazione.
+- L'email operativa non richiede consenso marketing quando è strettamente necessaria al servizio e sussiste la base giuridica appropriata; la classificazione deve essere verificata legalmente.
+- Il cliente può gestire le preferenze per categorie non obbligatorie; non si promette che una notifica interna sia sostituita da email.
+
+### U2.3 SMS
+
+- Canale opzionale, non obbligatorio per usare Spotly.
+- Attivabile dall'attività per specifiche categorie di notifiche e soltanto se il cliente ha fornito un numero e la base giuridica/consenso richiesto è presente.
+- Prima dell'attivazione l'attività deve vedere costi, unità di fatturazione, possibili costi carrier e limiti.
+- Nessun invio SMS a pagamento se l'attività non ha attivato il canale e non dispone di credito o budget sufficiente.
+- La lunghezza del testo può generare più segmenti e quindi più costi; Spotly deve stimare e mostrare il costo prima dell'invio, quando tecnicamente possibile.
+
+### U2.4 WhatsApp
+
+- Canale opzionale tramite WhatsApp Business Platform o provider autorizzato.
+- Richiede numero valido, opt-in e rispetto delle regole Meta per template, categorie e finestre di conversazione.
+- I messaggi possono essere soggetti a tariffe diverse in base al mercato, categoria e consegna.
+- L'attività vede i costi e attiva il canale esplicitamente.
+- Nessun messaggio WhatsApp a pagamento senza configurazione, autorizzazione e budget sufficiente.
+- Non usare account WhatsApp personali o automazioni non autorizzate.
+
+## U3. Regole per evento
+
+Impostazione iniziale consigliata:
+
+| Evento | Centro Spotly | Email | SMS/WhatsApp |
+|---|---|---|---|
+| Richiesta/prenotazione ricevuta | Sì | Sì, se configurata | Facoltativi |
+| Conferma prenotazione | Sì | Sì, se configurata | Facoltativi |
+| Promemoria appuntamento | Sì | Sì, se configurata | Facoltativi |
+| Modifica/cancellazione | Sì | Sì, se configurata | Facoltativi |
+| Proposta alternativa | Sì | Sì, se configurata | Facoltativi |
+| Lista d'attesa e slot disponibile | Sì | Sì, se configurata | Facoltativi |
+| Acconto/pagamento verificato | Sì | Ricevuta/avviso secondo provider e regole fiscali | Facoltativi |
+| FairTime e contestazione | Sì | Sì, secondo preferenze e necessità operative | Facoltativi |
+| Sicurezza account e accessi | Sì | Sì, quando appropriato | Non predefiniti |
+| Marketing/promozioni | Separato | Solo con consenso marketing valido | Solo con consenso e regole del canale |
+
+Le impostazioni già definite per appuntamenti e promemoria restano valide: promemoria almeno 20 minuti prima, con tempi configurabili secondo il servizio e l'attività. Il proprietario può impostare ulteriori promemoria anticipati. Il sistema evita promemoria duplicati quando un appuntamento viene modificato o annullato.
+
+## U4. Preferenze, consensi e responsabilità
+
+- Preferenze del cliente distinte per conferme, promemoria, modifiche, cancellazioni, FairTime, informazioni account e marketing.
+- Il consenso marketing è separato da notifiche transazionali e operative.
+- Ogni opt-in/opt-out esterno registra soggetto, canale, finalità, data/ora, versione dell'informativa o del testo di consenso e fonte della raccolta, ove applicabile.
+- Il cliente può revocare il consenso marketing e le preferenze opzionali in modo semplice.
+- La revoca marketing non blocca le comunicazioni strettamente necessarie al servizio quando esiste un'altra base giuridica.
+- Il proprietario dell'attività configura i canali e sostiene i relativi costi secondo il contratto commerciale di Spotly; Spotly applica limiti di budget e rende visibile il consumo.
+- L'attività non può usare dati raccolti per notifiche operative per inviare marketing senza la base giuridica/consenso necessario.
+
+## U5. Stato e affidabilità della consegna
+
+Ogni notifica esterna mantiene uno stato distinto:
+1. **Da inviare:** evento registrato nella coda.
+2. **In elaborazione:** worker ha preso in carico l'invio.
+3. **Accettata dal provider:** il provider ha accettato la richiesta; non prova la consegna.
+4. **Consegnata:** il provider ha fornito un evento affidabile di consegna, quando disponibile.
+5. **Fallita:** provider ha segnalato un errore definitivo.
+6. **Esito sconosciuto:** timeout o perdita connessione; non ripetere ciecamente l'invio.
+7. **Non inviata:** canale disattivato, consenso/base giuridica mancante, destinatario non valido o budget insufficiente.
+
+- I webhook dei provider devono essere verificati e gestiti in modo idempotente.
+- Retry con backoff soltanto per errori temporanei e con chiave univoca per evitare duplicati.
+- Per esiti incerti, consultare il provider o attendere il webhook prima di riprovare, quando supportato.
+- Il fallimento della notifica non modifica lo stato della prenotazione o del pagamento.
+- Il centro notifiche interno rimane la fonte di consultazione per gli eventi registrati da Spotly.
+- L'interfaccia non deve mostrare "inviata", "consegnata" o "letta" se il relativo stato non è realmente noto.
+
+## U6. Regole anti-duplicazione e priorità
+
+- Ogni evento notificabile genera un identificativo univoco.
+- Retry e riconnessioni non devono produrre invii duplicati.
+- Una modifica o cancellazione invalida i promemoria futuri riferiti alla versione precedente dell'appuntamento.
+- Se più eventi si susseguono rapidamente, Spotly può accorpare notifiche informative, ma non deve nascondere o accorpare in modo ambiguo conferme, cancellazioni, pagamenti o richieste di azione.
+- Le notifiche critiche non vengono eliminate da limiti di frequenza pensati per marketing.
+- Rate limit e protezioni anti-abuso sono applicati per utente, tenant, destinatario e provider.
+
+## U7. Privacy e contenuto dei messaggi
+
+- Non includere nei messaggi esterni dati finanziari, documenti, informazioni sensibili o dettagli non necessari.
+- Link a prenotazioni, lista d'attesa e pagamenti devono essere personali, temporanei quando appropriato, revocabili e protetti lato server.
+- Il contenuto di SMS e notifiche push/email deve limitare i dettagli esposti sul lock screen.
+- Log tecnici con identificativi interni, provider, stato, timestamp e codici errore; evitare di registrare il corpo completo se non necessario.
+- Definire retention dei log di consegna in coerenza con la finalità e con la policy privacy complessiva.
+- I provider esterni devono essere valutati come responsabili/sub-responsabili del trattamento, con DPA, localizzazione, trasferimenti e misure di sicurezza verificati prima dell'uso.
+
+## U8. Budget e protezione dai costi
+
+- Centro notifiche interno: incluso, senza tariffa per messaggio esterno.
+- Email: costi monitorati a livello piattaforma; nessun superamento automatico di un piano o budget senza autorizzazione, se il provider consente di disabilitare gli overage.
+- SMS e WhatsApp: costi attribuiti all'attività/tenant e mostrati in modo comprensibile.
+- Il proprietario può impostare un budget massimo per SMS e WhatsApp, con soglie di avviso.
+- Se il budget è esaurito, non inviare nuovi messaggi a pagamento; mantenere il centro notifiche e gli altri canali già autorizzati.
+- Nessun addebito inatteso e nessun passaggio automatico a un canale più costoso.
+- Costi del provider, eventuali ricarichi Spotly e IVA devono essere mostrati separatamente e prima dell'attivazione.
+
+## U9. Valutazione preliminare dei fornitori
+
+### Email
+- Resend è un candidato tecnico per API transazionali: la pagina prezzi consultata indica Free fino a 3.000 email/mese con limite giornaliero di 100 e Pro a 20 USD/mese per 50.000 email.
+- Brevo e altri provider con opzioni di trattamento dati nell'UE devono essere confrontati prima della selezione.
+- La scelta deve considerare localizzazione e trasferimenti dati, DPA, deliverability, webhook, reputazione del dominio, supporto e costi.
+- Non è selezionato alcun provider email.
+
+### SMS
+- Twilio è un candidato tecnico. La pagina prezzi Italia consultata mostra 0,0927 USD per SMS outbound per le tipologie elencate; possono aggiungersi costi carrier e il costo dipende dai segmenti e dal tipo di mittente.
+- Il prezzo è variabile e deve essere verificato al momento dell'attivazione.
+- Non è selezionato alcun provider SMS.
+
+### WhatsApp
+- WhatsApp Business Platform applica tariffe per messaggi consegnati, con differenze per mercato e categoria (marketing, utility, authentication e service) e regole della finestra di conversazione.
+- Eventuali provider intermedi possono aggiungere costi.
+- Non è selezionato alcun provider WhatsApp.
+
+Fonti ufficiali consultate:
+- Resend pricing: https://resend.com/pricing
+- Twilio SMS pricing Italy: https://www.twilio.com/en-us/sms/pricing/it
+- WhatsApp Business Platform pricing: https://whatsappbusiness.com/products/platform-pricing/
+
+I prezzi e le condizioni possono cambiare e vanno ricontrollati prima dell'attivazione.
+
+## U10. Decisioni e stato
+
+- **Approvato come direzione:** notifiche interne sempre disponibili; email canale principale; SMS e WhatsApp opzionali e a pagamento.
+- **Raccomandazione progettuale:** sistema provider-neutral, stati di consegna distinti, retry idempotenti e nessun fallback automatico a canali a pagamento.
+- **Raccomandazione progettuale:** separazione rigorosa tra notifiche operative e marketing.
+- **Da definire:** provider email/SMS/WhatsApp, costi e listini definitivi, budget iniziali per attività, testi e template, tempi dei promemoria aggiuntivi.
+- **Da verificare legalmente:** basi giuridiche, consensi per canale, regole dei template e ruoli privacy.
+- **Non autorizzato:** apertura account provider, invio di dati, configurazione di API key, attivazione di canali o modifiche all'applicazione.
+
+## U11. Limiti dell'aggiornamento
+
+Questa sezione aggiorna soltanto il documento di progettazione. Non attiva servizi, non invia messaggi e non modifica applicazione, Supabase LIVE o Vercel.
