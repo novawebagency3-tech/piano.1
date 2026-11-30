@@ -1,7 +1,7 @@
 # SPOTLY 2.0 — SPECIFICA TECNICA COMPLETA
 ## Documento di prodotto, architettura, sicurezza, database, migrazione e criteri di accettazione
 
-**Versione:** 2.4 — valutazione preliminare dei provider di pagamento  
+**Versione:** 2.5 — obiettivi e architettura di backup e ripristino  
 **Stato:** specifica progettuale approvata per la successiva fase di implementazione  
 **Repository documentale:** \`lumiebuci-ai/piano-1-\`  
 **File:** \`correzione 1\`  
@@ -1938,7 +1938,7 @@ Il progetto non è dichiarabile pronto per il go-live finché il DDL reale, gran
 
 Nessun elemento Q è una licenza a introdurre default arbitrari. Ogni decisione viene chiusa con valore, motivazione, owner, data e test/contratto associato.
 
-**Fine della baseline definitiva di progettazione Spotly 2.0 — versione 2.4.**
+**Fine della baseline definitiva di progettazione Spotly 2.0 — versione 2.5.**
 
 
 # DOCUMENTO R — MODULO 4: SMART AGENDA AI, INTEGRAZIONE E SIMULAZIONE END-TO-END
@@ -2313,3 +2313,109 @@ Le fonti descrivono capacità dei prodotti; non sostituiscono conferma contrattu
 ## S9. Limiti dell'aggiornamento
 
 Questa sezione aggiorna soltanto la specifica documentale. Non crea account provider, non accetta contratti, non invia dati aziendali, non genera chiavi e non modifica applicazione, database, Supabase LIVE o Vercel.
+
+# DOCUMENTO T — BACKUP, RIPRISTINO E CONTINUITÀ OPERATIVA
+
+## T1. Obiettivi di ripristino
+Obiettivi progettuali per la produzione:
+- RPO massimo obiettivo: 15 minuti per database e operazioni critiche.
+- RTO massimo obiettivo: 4 ore per ripristinare i servizi essenziali.
+- Sono obiettivi, non SLA del provider o garanzie già dimostrate. Diventano obiettivi dichiarabili solo dopo infrastruttura predisposta, prove complete e misurazione dei tempi.
+
+RPO (Recovery Point Objective) è la quantità massima di dati/operazioni che si accetta di perdere, misurata nel tempo. RTO (Recovery Time Objective) è il tempo massimo obiettivo per ripristinare i servizi essenziali.
+
+## T2. Strategia per fase
+
+### T2.1 Sviluppo e test senza clienti reali
+- È ammesso usare Supabase Free per sviluppo e test non produttivi, con dati fittizi o anonimizzati.
+- Il piano Free non include backup automatici e i progetti inattivi possono essere messi in pausa.
+- Eseguire esportazioni logiche manuali o automatizzate, cifrate e conservate fuori dal progetto, prima di modifiche importanti e almeno giornalmente quando il progetto contiene dati utili.
+- Non usare l'ambiente gratuito come unica protezione di dati reali di clienti o pagamenti.
+- I test di ripristino si svolgono in un progetto separato, mai sovrascrivendo Supabase LIVE.
+
+### T2.2 Produzione con dati reali
+Prima di accettare clienti e pagamenti reali:
+1. Attivare un piano di produzione che includa backup automatici.
+2. Attivare PITR o una soluzione indipendente equivalente che dimostri un RPO non superiore a 15 minuti.
+3. Conservare una copia cifrata indipendente dal progetto e dall'account operativo principale.
+4. Proteggere separatamente gli oggetti caricati (immagini, documenti e file): il backup del database non equivale al backup dei file nello Storage.
+5. Predisporre procedure, accessi di emergenza e test di ripristino documentati.
+
+Se PITR o una soluzione equivalente non è attiva e verificata, Spotly non deve dichiarare di rispettare l'obiettivo RPO di 15 minuti. Un eventuale RPO temporaneamente più ampio richiede decisione esplicita del proprietario e documentazione del rischio.
+
+## T3. Livelli di protezione
+- Backup database gestito dal provider e, quando necessario, PITR.
+- Copia indipendente off-site: esportazioni cifrate conservate in account/servizio distinto, con accesso ristretto e protezione contro cancellazione o alterazione accidentale.
+- Storage oggetti: copia indipendente dei file, verifica di integrità e inventario per associare gli oggetti ai record.
+- Configurazione e codice: migrazioni database, schema, configurazioni non segrete e codice infrastrutturale versionati nel repository; segreti esclusi dal repository e conservati in secret manager.
+- Registri di pagamento: conservare identificativi e stati tecnici necessari alla riconciliazione; non salvare numeri completi di carta o CVV. Dopo un ripristino, riconciliare con i provider prima di ripetere addebiti, rimborsi o trasferimenti.
+
+## T4. Frequenza e conservazione proposte
+- Backup database gestito secondo il piano scelto.
+- Copia indipendente cifrata almeno giornaliera.
+- Per RPO 15 minuti: PITR o equivalente con intervallo effettivo verificato.
+- Retention delle copie giornaliere indipendenti: 30 giorni.
+- Copie mensili fino a 12 mesi soltanto per categorie e finalità che giustificano tale conservazione, previa verifica privacy e legale.
+- Backup e copie Storage soggetti a retention e controlli coerenti con quelli del database.
+
+La retention definitiva va definita per categoria di dato. Non conservare indiscriminatamente dati personali per 12 mesi solo perché si tratta di backup. L'accesso alle copie deve essere eccezionale, registrato e limitato.
+
+## T5. Protezione delle copie
+- Cifratura durante il trasferimento e a riposo.
+- Chiavi gestite separatamente dai file di backup, con accessi minimi e rotazione documentata.
+- Account di backup separato dagli account quotidiani di amministrazione.
+- MFA per gli accessi privilegiati.
+- Versioning e protezione da cancellazione/alterazione per le copie critiche, ove supportati.
+- Nessuna chiave, password, token o credenziale inclusa nei backup in chiaro o nel repository.
+- Monitoraggio automatico di esito, dimensione, età e integrità delle copie.
+- Avviso al responsabile quando un backup fallisce o supera l'intervallo massimo consentito.
+
+## T6. Procedura di ripristino
+1. Dichiarare l'incidente e nominare il responsabile del ripristino.
+2. Mettere in sicurezza l'ambiente compromesso e impedire scritture incoerenti.
+3. Selezionare un punto di ripristino precedente all'incidente, evitando di reintrodurre dati corrotti o cancellazioni malevole.
+4. Ripristinare in un progetto/ambiente isolato, non direttamente sopra l'ambiente produttivo.
+5. Verificare schema, vincoli, conteggi, relazioni, accessi, RLS, Storage e integrità dei file.
+6. Riconciliare appuntamenti, pagamenti, acconti, rimborsi, trasferimenti e webhook con le fonti autorevoli dei provider.
+7. Applicare le operazioni mancanti in modo idempotente, senza duplicare addebiti, prenotazioni, notifiche o trasferimenti.
+8. Verificare cancellazioni e richieste privacy registrate dopo il punto di backup, affinché il ripristino non faccia ricomparire dati che devono restare cancellati o limitati.
+9. Autorizzare il ritorno in produzione solo dopo controlli e approvazione del responsabile.
+10. Documentare causa, durata, dati eventualmente persi, azioni eseguite e miglioramenti.
+
+## T7. Test e verifica
+- Test di ripristino completo almeno trimestrale e dopo modifiche infrastrutturali importanti.
+- Verifica automatica giornaliera dell'esito dei backup.
+- Test periodici di ripristino di un campione di file e record.
+- Misurazione effettiva di RPO e RTO durante ogni esercitazione.
+- Verificare che il ripristino non duplichi pagamenti, prenotazioni, rimborsi o notifiche.
+- Conservare report con data, ambiente, versione, risultato, durata, anomalie e responsabile.
+- Un backup non è considerato valido solo perché il job risulta completato: deve essere possibile leggerlo e ripristinarlo.
+
+## T8. Dipendenze e limiti Supabase
+La documentazione ufficiale consultata indica:
+- Free: nessun backup automatico incluso; esportazioni manuali tramite CLI disponibili.
+- Pro: backup giornalieri con retention di 7 giorni.
+- PITR: componente aggiuntivo per i piani a pagamento; la documentazione corrente indica un costo indicativo di circa 100 USD/mese per 7 giorni di retention e backup WAL a intervalli di circa due minuti.
+- I backup del database non includono automaticamente gli oggetti caricati tramite Storage API: i file richiedono una strategia separata.
+- I tempi reali di ripristino dipendono da dimensione, attività WAL e condizioni del progetto.
+
+Fonti ufficiali:
+- https://supabase.com/docs/guides/platform/backups
+- https://supabase.com/docs/guides/platform/manage-your-usage/point-in-time-recovery
+- https://supabase.com/docs/guides/database/overview
+- https://supabase.com/docs/guides/deployment/going-into-prod
+- https://supabase.com/pricing
+
+Prezzi, limiti e caratteristiche possono cambiare e vanno ricontrollati prima dell'attivazione.
+
+## T9. Stato delle decisioni
+- Raccomandazione progettuale: RPO massimo obiettivo 15 minuti; RTO massimo obiettivo 4 ore.
+- Raccomandazione progettuale: backup gestito + PITR/equivalente + copia indipendente off-site + backup separato dello Storage.
+- Raccomandazione progettuale: sviluppo con dati fittizi su Free; produzione con protezione adeguata prima di introdurre dati reali.
+- Da validare: costo sostenibile della protezione PITR o di un'alternativa equivalente.
+- Da definire: regioni e provider per la copia off-site, chiavi e responsabilità operative, retention definitiva per categoria.
+- Non verificato: RPO/RTO effettivi; richiedono test pratici.
+- Non autorizzato: attivazione di piani, add-on, servizi cloud, backup automatici o modifiche a Supabase LIVE e Vercel.
+
+## T10. Limiti dell'aggiornamento
+Questa sezione aggiorna soltanto il documento di progettazione. Non attiva backup, non cambia piani o configurazioni, non esporta dati reali e non modifica applicazione, database, Supabase LIVE o Vercel.
