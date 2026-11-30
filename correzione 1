@@ -1,7 +1,7 @@
 # SPOTLY 2.0 — SPECIFICA TECNICA COMPLETA
 ## Documento di prodotto, architettura, sicurezza, database, migrazione e criteri di accettazione
 
-**Versione:** 2.3 — integrazione formula FairTime e criteri di calcolo  
+**Versione:** 2.4 — valutazione preliminare dei provider di pagamento  
 **Stato:** specifica progettuale approvata per la successiva fase di implementazione  
 **Repository documentale:** \`lumiebuci-ai/piano-1-\`  
 **File:** \`correzione 1\`  
@@ -1938,7 +1938,7 @@ Il progetto non è dichiarabile pronto per il go-live finché il DDL reale, gran
 
 Nessun elemento Q è una licenza a introdurre default arbitrari. Ogni decisione viene chiusa con valore, motivazione, owner, data e test/contratto associato.
 
-**Fine della baseline definitiva di progettazione Spotly 2.0 — versione 2.3.**
+**Fine della baseline definitiva di progettazione Spotly 2.0 — versione 2.4.**
 
 
 # DOCUMENTO R — MODULO 4: SMART AGENDA AI, INTEGRAZIONE E SIMULAZIONE END-TO-END
@@ -2155,3 +2155,161 @@ La versione 2.2 aggiorna esclusivamente la specifica documentale. Non modifica:
 - chiavi, provider di pagamento o provider AI.
 
 Ogni implementazione futura dovrà passare da ambiente isolato, revisione, test e autorizzazione specifica prima di qualsiasi rilascio.
+
+
+# DOCUMENTO S — VALUTAZIONE PRELIMINARE DEI PROVIDER DI PAGAMENTO
+
+## S1. Obiettivo
+
+Individuare provider idonei a:
+- incassare pagamenti e acconti per appuntamenti;
+- associare ogni pagamento all'attività, alla sede e alla prenotazione corretta;
+- gestire rimborsi, contestazioni, chargeback e riconciliazione;
+- supportare, ove contrattualmente e legalmente consentito, il trasferimento differito dei fondi;
+- evitare che Spotly custodisca direttamente denaro dei clienti o dati completi delle carte.
+
+La valutazione è preliminare e documentale. Non costituisce approvazione commerciale del provider, parere legale, conferma di onboarding o test tecnico.
+
+## S2. Candidati valutati
+
+### S2.1 Stripe Connect
+
+**Ruolo proposto:** candidato principale per pagamenti e acconti ordinari.
+
+Elementi documentati:
+- prodotto dedicato a piattaforme e marketplace;
+- supporto a direct charges, destination charges e trasferimenti separati;
+- possibilità di creare un pagamento e avviare un trasferimento successivo collegato alla transazione;
+- supporto a commissioni della piattaforma e onboarding degli account collegati.
+
+Valutazione Spotly:
+- adatto come prima candidatura per pagamenti ordinari e acconti;
+- da verificare contrattualmente il modello in cui Spotly opera, chi è il merchant of record, la responsabilità per rimborsi e chargeback, le condizioni di disponibilità e trasferimento fondi e i limiti temporali;
+- la possibilità tecnica di trasferire in un secondo momento non equivale automaticamente a un servizio di escrow o garanzia;
+- non considerare approvato il flusso Acconto Protetto sulla sola base delle API Connect.
+
+Riferimento documentale: Stripe Connect, pagina prodotto e documentazione ufficiale dei flussi marketplace.
+
+### S2.2 Mangopay
+
+**Ruolo proposto:** prima candidatura per Acconto Protetto.
+
+Elementi documentati:
+- infrastruttura marketplace con wallet elettronici;
+- fondi e movimenti registrati nell'ambiente Mangopay;
+- flussi di pay-in, trasferimenti e payout;
+- requisiti di verifica KYC/KYB per gli utenti che detengono o ricevono fondi;
+- payout verso conti bancari verificati e gestione di regole AML/CFT.
+
+Valutazione Spotly:
+- modello wallet potenzialmente più coerente con una separazione tra incasso e trasferimento successivo;
+- richiede approvazione scritta del caso d'uso esatto: acconto per servizio locale, finestra di contestazione di 15 minuti dopo la durata prevista, eventuale sospensione in caso di contestazione, rimborso o rilascio al prestatore;
+- verificare costi, paesi, metodi di pagamento, tempi, chargeback, responsabilità e gestione di contestazioni successive;
+- non descrivere il prodotto come escrow legale senza conferma del provider e revisione legale indipendente.
+
+### S2.3 Adyen for Platforms
+
+**Ruolo proposto:** alternativa enterprise da valutare per i flussi protetti o per un'eventuale crescita.
+
+Elementi documentati:
+- balance accounts per gli utenti della piattaforma;
+- onboarding e verifica dei beneficiari;
+- gestione dei fondi e payout verso conti verificati;
+- payout programmati o personalizzati e notifiche webhook;
+- tempi di settlement dipendenti da configurazione, metodo e regione.
+
+Valutazione Spotly:
+- capacità funzionali interessanti per trasferimenti controllati;
+- da verificare requisiti commerciali, onboarding, costi e compatibilità esatta con il flusso FairTime/Acconto Protetto;
+- non presumere disponibilità immediata per una piccola piattaforma senza approvazione commerciale.
+
+### S2.4 PayPal multiparty / delayed disbursement
+
+La documentazione PayPal consultata descrive una funzione di delayed disbursement che richiede approvazione come partner e onboarding del venditore con la funzionalità abilitata. La stessa documentazione indica un'erogazione automatica al venditore dopo 28 giorni.
+
+Valutazione Spotly:
+- non è il candidato preferito per il flusso protetto basato su una finestra di 15 minuti;
+- può essere rivalutato per altri flussi soltanto se emergono requisiti compatibili e approvazione del provider.
+
+## S3. Strategia raccomandata
+
+Per contenere complessità e costi iniziali:
+
+1. **Pagamenti ordinari e acconti standard:** avviare la valutazione commerciale e tecnica di Stripe Connect.
+2. **Acconto Protetto:** sottoporre a Mangopay il flusso completo come prima candidatura; Adyen è l'alternativa.
+3. Non integrare due provider in parallelo al primo rilascio, salvo necessità tecnica o commerciale dimostrata.
+4. Progettare un adapter interno indipendente dal provider, con interfacce comuni per pay-in, verifica, rimborso, trasferimento, contestazione, webhook e riconciliazione.
+5. Il provider concreto viene attivato soltanto dopo approvazione contrattuale, verifica normativa, test in sandbox e collaudo.
+6. Se nessun provider approva il modello Acconto Protetto, la funzione resta disattivata; pagamenti e acconti ordinari continuano tramite il provider ordinario.
+
+Questa è una raccomandazione architetturale, non una scelta commerciale definitiva o un'autorizzazione ad aprire account o attivare servizi.
+
+## S4. Requisiti tecnici obbligatori per qualsiasi provider
+
+- API e segreti esclusivamente server-side, conservati in un secret manager.
+- Verifica della firma dei webhook e protezione da replay.
+- Idempotency key per pagamenti, rimborsi e trasferimenti.
+- Importo, valuta, beneficiario, prenotazione e tenant verificati lato server.
+- Stato del pagamento distinto da stato della prenotazione e stato della notifica.
+- Riconciliazione periodica con API/report del provider.
+- Nessuna conferma basata soltanto sul redirect del browser.
+- Nessun doppio addebito in caso di retry o perdita di connessione.
+- Audit log per ogni movimento e decisione autorizzata.
+- Gestione esplicita di pagamenti pending, failed, canceled, disputed, refunded e di esiti sconosciuti.
+- Nessun dato completo di carta o CVV nei sistemi Spotly o nei prompt AI.
+- Rimborsi e trasferimenti solo attraverso API e procedure autorizzate dal provider.
+
+## S5. Domande da inviare ai provider prima della selezione
+
+1. Il provider autorizza esplicitamente il modello di piattaforma Spotly e l'onboarding delle attività italiane?
+2. Chi è il merchant of record per ogni modello di pagamento?
+3. Chi è responsabile di chargeback, rimborsi, saldi negativi e contestazioni?
+4. È possibile ricevere un acconto e mantenerlo nell'ambiente regolamentato del provider senza trasferirlo subito al prestatore?
+5. È possibile rilasciare il trasferimento dopo la fine del servizio e una finestra di 15 minuti?
+6. È possibile sospendere il trasferimento quando il cliente apre una contestazione?
+7. Quali sono i limiti temporali massimi, le riserve, le condizioni di disponibilità e le eccezioni?
+8. Quali metodi di pagamento supportano questo flusso? Il comportamento è identico per carte, wallet e altri metodi?
+9. Come funzionano rimborsi parziali, rimborsi completi, chargeback e contestazioni tardive?
+10. Quali sono costi fissi, commissioni, costi di payout, chargeback, rimborsi e onboarding?
+11. Quali verifiche KYC/KYB e documenti sono richiesti a Spotly e alle attività?
+12. Quali tempi e SLA sono garantiti per webhook, supporto e riconciliazione?
+13. Quali paesi, valute e tipi di attività sono ammessi?
+14. Quali vincoli contrattuali o regolamentari vietano o limitano il flusso proposto?
+
+Richiedere risposte scritte e riferite al caso d'uso specifico, non soltanto una conferma generica di disponibilità del prodotto.
+
+## S6. Gate di approvazione
+
+Un provider non è selezionato finché non sono completati tutti i punti seguenti:
+- approvazione commerciale scritta del modello;
+- verifica legale e regolamentare indipendente;
+- definizione di merchant of record e responsabilità;
+- tabella costi completa e sostenibile;
+- verifica di metodi di pagamento, rimborsi e chargeback;
+- sandbox e test di webhook, idempotenza, retry e riconciliazione;
+- test di concorrenza e pagamenti dall'esito incerto;
+- approvazione esplicita del proprietario del progetto.
+
+## S7. Stato della decisione
+
+- **Raccomandazione progettuale:** Stripe Connect come primo candidato per pagamenti ordinari.
+- **Raccomandazione progettuale:** Mangopay come prima candidatura per Acconto Protetto; Adyen come alternativa.
+- **Non deciso:** provider contrattualmente selezionato.
+- **Non autorizzato:** apertura di account, accettazione di contratti, invio di documenti KYC, configurazione di chiavi o attivazione di pagamenti.
+- **Non garantito:** disponibilità di Acconto Protetto fino a conferma scritta del provider e verifica legale.
+
+## S8. Fonti ufficiali consultate
+
+- Stripe Connect: https://stripe.com/en-it/connect
+- Stripe marketplace payment processing: https://stripe.com/resources/more/marketplace-payment-processing-apis
+- Mangopay e-wallet system: https://docs.mangopay.com/guides/e-wallet-system
+- Mangopay payouts: https://docs.mangopay.com/guides/payouts
+- Adyen account structure: https://docs.adyen.com/marketplaces/account-structure-resources/
+- Adyen custom payout schedules: https://docs.adyen.com/marketplaces/custom-payouts/scheduled-payouts/
+- PayPal delayed disbursement: https://developer.paypal.com/platforms/checkout/delayed-disbursement/
+
+Le fonti descrivono capacità dei prodotti; non sostituiscono conferma contrattuale, listini personalizzati o parere legale aggiornato.
+
+## S9. Limiti dell'aggiornamento
+
+Questa sezione aggiorna soltanto la specifica documentale. Non crea account provider, non accetta contratti, non invia dati aziendali, non genera chiavi e non modifica applicazione, database, Supabase LIVE o Vercel.
